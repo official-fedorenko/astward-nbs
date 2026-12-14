@@ -1,0 +1,142 @@
+import { test, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createAgent, loadState, saveState, normalizeHubUrl, checkToken, AgentError } from '../core/agent.js';
+import { sha256 } from '../core/pkg.js';
+
+const TOKEN = 'T'.repeat(43);
+const HUB = 'https://hub.example.com';
+let root;
+beforeEach(async () => {
+  root = mkdtempSync(join(tmpdir(), 'nbs-agent-'));
+  await saveState(root, { ...(await loadState(root)), hubUrl: HUB, token: TOKEN, enabled: true });
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } });
+const PKG = Buffer.from('not a real package, the installer is a stub here');
+const pkgInfo = { name: 'crm', version: '0.4.0', sha256: sha256(PKG), url: `${HUB}/api/agent/v1/packages/crm/0.4.0` };
+
+function setup({ answer, onPackage } = {}) {
+  const calls = [];
+  const installs = [];
+  const licenses = [];
+  const restarts = [];
+  const fetchFn = async (url, init) => {
+    calls.push({ url, init });
+    if (url.endsWith('/checkin')) return typeof answer === 'function' ? answer(JSON.parse(init.body), calls.length) : json(answer);
+    return onPackage ? onPackage(url, init) : new Response(PKG);
+  };
+  const agent = createAgent({
+    root, fetchFn,
+    getInfo: async () => ({ core: '0.1.0', modules: [{ name: 'auth', version: '0.1.0' }], license: { license: { id: 'lic-1', issued: Date.parse('2026-12-01'), modules: new Map([['crm', Date.parse('2027-01-01')], ['wiki', null]]) } } }),
+    setLicense: async (t) => { licenses.push(t); },
+    installPackage: async (buf) => { installs.push(buf); return { name: 'crm', version: '0.4.0', status: 'upgraded' }; },
+    requestRestart: () => { restarts.push(1); return true; },
+  });
+  return { agent, calls, installs, licenses, restarts };
+}
+
+test('hub address and token rules', () => {
+  assert.equal(normalizeHubUrl('https://hub.example.com/'), HUB);
+  assert.equal(normalizeHubUrl('http://localhost:4000'), 'http://localhost:4000');
+  for (const bad of ['http://hub.example.com', 'ftp://x', 'https://u:p@hub.example.com', 'https://hub.example.com/x', 'https://hub.example.com/?a=1', 'nonsense']) assert.throws(() => normalizeHubUrl(bad), AgentError, bad);
+  assert.equal(checkToken(TOKEN), TOKEN);
+  assert.throws(() => checkToken('short'), AgentError);
+  assert.throws(() => checkToken(`${TOKEN}!`), AgentError);
+});
+
+test('check-in: the request carries versions and the license; the answer is clamped, acked and filtered', async () => {
+  const { agent, calls } = setup({ answer: { schema: 1, nextCheckinSec: 5, ack: [], license: null, packages: [pkgInfo, { ...pkgInfo, name: 'evil', url: 'https://other.example.com/x' }, { name: 'bad' }], commands: [] } });
+  const r = await agent.checkin();
+  assert.equal(r.ok, true);
+  assert.equal(r.nextSec, 60, 'clamped from below');
+  const { init } = calls[0];
+  assert.equal(init.headers.Authorization, `Bearer ${TOKEN}`);
+  assert.equal(init.redirect, 'error');
+  const body = JSON.parse(init.body);
+  assert.deepEqual([body.schema, body.seq, body.core], [1, 1, '0.1.0']);
+  assert.deepEqual(body.modules, [{ name: 'auth', version: '0.1.0' }]);
+  assert.deepEqual(body.license, { id: 'lic-1', issued: '2026-12-01T00:00:00.000Z', modules: { crm: '2027-01-01T00:00:00.000Z', wiki: null } });
+  assert.match(body.nonce, /^[A-Za-z0-9_-]{16}$/);
+  const state = await loadState(root);
+  assert.deepEqual(state.available.map((p) => p.name), ['crm'], 'only well-formed packages from the hub itself');
+  assert.equal(statSync(join(root, 'data', 'agent.json')).isFile(), true);
+});
+
+test('commands are refused while hub-driven updates are off, and the refusal is reported', async () => {
+  const { agent, installs, calls } = setup({ answer: { schema: 1, ack: [], packages: [pkgInfo], commands: [{ id: 'cmd_1', type: 'install', package: { name: 'crm', version: '0.4.0' } }, { id: 'cmd_2', type: 'shell', command: 'rm -rf /' }] } });
+  await agent.checkin();
+  assert.equal(installs.length, 0);
+  assert.equal(calls.length, 1, 'nothing was downloaded');
+  const { results } = await loadState(root);
+  assert.deepEqual(results.map((r) => [r.id, r.status]), [['cmd_1', 'failed'], ['cmd_2', 'failed']]);
+  assert.match(results[0].error, /switched off/);
+  assert.match(results[1].error, /unsupported/);
+});
+
+test('an install command: download, SHA-256 check, install, result kept until acked, never run twice', async () => {
+  await saveState(root, { ...(await loadState(root)), autoInstall: true, autoRestart: true });
+  let round = 0;
+  const cmd = { id: 'cmd_1', type: 'install', package: { name: 'crm', version: '0.4.0' } };
+  const { agent, installs, calls, restarts } = setup({
+    answer: (body) => {
+      round += 1;
+      if (round === 1) return json({ schema: 1, ack: [], packages: [pkgInfo], commands: [cmd] });
+      if (round === 2) { assert.deepEqual(body.results.map((r) => [r.id, r.status]), [['cmd_1', 'ok']]); return json({ schema: 1, ack: [], packages: [pkgInfo], commands: [cmd] }); } // resent, not acked yet
+      assert.equal(body.results.length, 1);
+      return json({ schema: 1, ack: ['cmd_1'], packages: [], commands: [cmd] });
+    },
+  });
+  await agent.checkin();
+  assert.equal(installs.length, 1);
+  assert.deepEqual(installs[0], PKG);
+  assert.equal(calls[1].init.headers.Authorization, `Bearer ${TOKEN}`, 'the package is fetched with the token');
+  assert.equal(restarts.length, 1);
+  await agent.checkin();
+  await agent.checkin();
+  assert.equal(installs.length, 1, 'the same command id is not run again');
+  assert.deepEqual((await loadState(root)).results, [], 'the ack removed the result');
+});
+
+test('a package that does not match the announced SHA-256, or is not announced, is not installed', async () => {
+  await saveState(root, { ...(await loadState(root)), autoInstall: true });
+  const { agent, installs } = setup({
+    answer: { schema: 1, ack: [], packages: [pkgInfo], commands: [{ id: 'c1', type: 'install', package: { name: 'crm', version: '0.4.0' } }, { id: 'c2', type: 'install', package: { name: 'crm', version: '9.9.9' } }] },
+    onPackage: () => new Response(Buffer.from('tampered')),
+  });
+  await agent.checkin();
+  assert.equal(installs.length, 0);
+  const { results } = await loadState(root);
+  assert.match(results.find((r) => r.id === 'c1').error, /SHA-256/);
+  assert.match(results.find((r) => r.id === 'c2').error, /not in the list/);
+});
+
+test('a license from the hub is handed to the license manager; a failure there does not stop the check-in', async () => {
+  const { agent, licenses } = setup({ answer: { schema: 1, ack: [], packages: [], commands: [], license: { format: 1, signer: 'v', payload: 'x', signature: 'y' } } });
+  assert.equal((await agent.checkin()).ok, true);
+  assert.equal(licenses.length, 1);
+  assert.match(licenses[0], /"format":1/);
+});
+
+test('errors: a revoked token and a bad answer are recorded; the delay grows', async () => {
+  const a = setup({ answer: () => json({ error: 'revoked' }, 401) });
+  const first = await a.agent.checkin();
+  assert.equal(first.ok, false);
+  assert.match((await loadState(root)).lastError, /refused the token/);
+  const second = await a.agent.checkin();
+  assert.ok(second.nextSec > first.nextSec);
+  const b = setup({ answer: () => new Response('<html>', { status: 200 }) });
+  assert.match((await b.agent.checkin()).error, /not valid JSON/);
+  const c = setup({ answer: { schema: 2 } });
+  assert.match((await c.agent.checkin()).error, /unsupported schema/);
+});
+
+test('without a connected hub nothing is sent', async () => {
+  await saveState(root, { ...(await loadState(root)), hubUrl: '', token: '' });
+  const { agent, calls } = setup({ answer: { schema: 1 } });
+  assert.match((await agent.checkin()).error, /not connected/);
+  assert.equal(calls.length, 0);
+});

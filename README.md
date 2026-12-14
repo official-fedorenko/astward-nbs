@@ -142,6 +142,12 @@ Any signed-in user has `/account` (no language prefix, noindex, site theme). It 
 
 Security notes: the current password is verified; after 5 wrong attempts per user within 15 minutes the form answers 429 with `Retry-After` (in memory; sign-in is not affected, since the global login limiter keys on a login name that this form does not have). The new password follows the registration rules and must differ from the old one. On success every other session of the user is closed, the current one gets a new token, the action is written to the audit log (`auth.password_change`, `auth.sessions_revoke`) and a toast is shown after the redirect. Out of scope: e-mail, 2FA, account deletion, avatars.
 
+## License and the hub
+
+A module whose `module.json` has `"license": true` needs a signed license file (`data/license.json`). Without one, or after it has expired plus 14 days of grace, the module is read-only (data and sign-in are never blocked). Install a license with `node setup.js license install <file>` or on **License** in the admin; `node setup.js license show` lists the state of each module. The vendor signs licenses with `node setup.js license sign payload.json --key vendor.key --signer vendor`; the format is in `docs/license-format.md`. Keys are the same as for packages (`trust.json`).
+
+A server can be connected to a hub (`node setup.js hub connect https://hub.example.com <token>` or **Hub** in the admin). The agent only calls the hub: it reports versions and the license and learns about new packages. The hub installs nothing until you switch on **Let the hub install updates** (`hub auto-install on`); even then only packages signed with a key in `trust.json` are installed, after a database backup and with a rollback on failure.
+
 ## Templates and language
 
 Pages are rendered by `app.render(req, res, 'name', data)`; templates are in the project's `views/`, then in the modules' `views/`, layouts in `layouts/`, partials in `partials/`. Syntax: `{{x}}` (escaped), `{{{raw}}}`, `{{json x}}`, `{{#if}}`, `{{#unless}}`, `{{#each}}`, `{{> partial}}`, `{{layout 'base'}}`, `{{@content}}`, `{{head}}`, `{{t 'key' param=value}}`. Substitutions in `<script>`, `<style>`, `on*=`, `style=` and `srcdoc` are forbidden, except `{{json}}`; links (`href`, `src`) are checked against a whitelist of schemes. A literal `{{` in text cannot be written yet, and `tel:` in links is not allowed: both items are deferred.

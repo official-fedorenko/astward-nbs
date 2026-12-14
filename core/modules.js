@@ -12,7 +12,7 @@ const NPM_NAME_RE = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
 // npm package versions: only ranges like ^1.2.3, >=1 <2, 1.x. Sources (git, URL, file:, aliases) are forbidden.
 // A digit or * is required: "latest" and "next" are floating versions.
 const NPM_RANGE_RE = /^(?=.*[0-9*])[0-9A-Za-z.^~<>=*|\s-]{1,100}$/;
-const KEYS = new Set(['name', 'version', 'core', 'db', 'requires', 'npm', 'entry', 'setup', 'commands']);
+const KEYS = new Set(['name', 'version', 'core', 'db', 'requires', 'npm', 'entry', 'setup', 'commands', 'license']);
 const MAX_MANIFEST_BYTES = 100 * 1024;
 const REGISTER_TIMEOUT_MS = 30_000; // how long we wait for one module to load (import and register)
 
@@ -72,6 +72,7 @@ export function validateManifest(raw, folder) {
     }
   }
 
+  if (raw.license !== undefined && typeof raw.license !== 'boolean') problems.push('license: true or false (does the module need a license)');
   const entry = raw.entry ?? 'index.js';
   if (!isSafeModulePath(entry)) problems.push('entry: a relative path to a .js file inside the module folder');
   if (raw.setup !== undefined && !isSafeModulePath(raw.setup)) problems.push('setup: a relative path to a .js file inside the module folder');
@@ -96,6 +97,7 @@ export function validateManifest(raw, folder) {
     entry,
     setup: raw.setup,
     commands: Object.freeze({ ...commands }),
+    license: raw.license === true,
   });
 }
 
@@ -240,7 +242,7 @@ export async function loadModules(app, { dir, coreVersion, registerTimeout = REG
       if (usePg && app.db.pg) await runMigrations(app.db.pg, { module: name, dir: join(moduleDir, 'migrations', 'pg') });
 
       const entryPath = join(moduleDir, manifest.entry);
-      const scoped = app.router.scoped();
+      const scoped = app.router.scoped(name);
       let settled = false; // register() completed successfully
       let abandoned = false; // loading failed or did not finish in time
       const deferred = [];

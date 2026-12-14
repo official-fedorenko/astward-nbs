@@ -158,14 +158,14 @@ export function createRouter() {
      * remains in the router. After commit or abandon the router throws an error:
      * routes are registered only inside register(), otherwise they would be silently lost.
      */
-    scoped() {
+    scoped(owner) {
       const pending = [];
       let sealed = false;
       const facade = {};
       for (const m of METHODS) {
         facade[m] = (path, handler, options) => {
           if (sealed) throw new Error('Routes are registered only inside the module register()');
-          pending.push(build(m, path, handler, options));
+          pending.push({ ...build(m, path, handler, options), owner }); // owner: the module name, for the license check
           return facade;
         };
       }

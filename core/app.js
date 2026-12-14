@@ -21,8 +21,11 @@ import { createLoginLimiter } from './loginlimit.js';
 import { clientIp, cookieIsSecure, addVary } from './request.js';
 import { cookieValue, isApiPath } from './lang.js';
 import { setModuleEnabled } from './modules.js';
+import { createLicenseManager } from './license.js';
+import { readTrust } from './pkg.js';
 
 const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const GRACE_MS = 10_000; // how long to wait for active requests to finish on shutdown
 const HOOK_TIMEOUT_MS = 5_000; // how long to wait for a single shutdown hook
 // Behind nginx/Caddy, Node keep-alive must outlive the proxy one (usually 60 s), otherwise random 502s.
@@ -55,11 +58,18 @@ export function createApp({ config, log, db, passwordOptions, loginLimitOptions 
   const hasher = createPasswordHasher(passwordOptions);
   const limiter = createLoginLimiter(loginLimitOptions);
   const sessions = db ? createSessions({ db, config }) : null;
+  const license = createLicenseManager({
+    root: config.root,
+    readTrust: () => readTrust(config.root),
+    isLicensed: (name) => app.modules.manifests.get(name)?.license === true,
+    log,
+  });
 
   const app = {
     config,
     log,
     router,
+    license, // the signed license of this server (core/license.js); modules with "license": true are read-only without it
     events,
     db, // { sqlite, pg? } or undefined in tests without a DB
     modules: { loaded: [], skipped: [], manifests: new Map() }, // filled by loadModules
@@ -354,6 +364,10 @@ export function createApp({ config, log, db, passwordOptions, loginLimitOptions 
         res.appendHeader('Set-Cookie', `lang=${r.lang}; Path=/; Max-Age=31536000; SameSite=Lax${cookieIsSecure(req, config) ? '; Secure' : ''}`);
       }
       req.route = route;
+      // A licensed module whose license has run out (or is missing) keeps working for reading: data and sign-in are never blocked.
+      if (route.owner && !READ_METHODS.has(req.method) && license.readOnly(route.owner)) {
+        throw new HttpError(403, 'The license for this module has expired or is missing: it is read-only', { code: 'license' });
+      }
       if (o.noindex) res.setHeader('X-Robots-Tag', 'noindex');
       if (o.private) { res.setHeader('Cache-Control', 'no-store'); addVary(res, 'Cookie'); } // private pages do not stay in caches or in "back"
 

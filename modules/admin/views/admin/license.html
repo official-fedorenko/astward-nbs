@@ -1,0 +1,43 @@
+{{layout 'admin'}}
+<h1>{{t 'admin.license.title'}}</h1>
+<p>{{t 'admin.license.intro' days=graceDays}}</p>
+
+{{#if problem}}<p class="error">{{t 'admin.license.problem'}} {{problem}}</p>{{/if}}
+
+{{#if hasLicense}}
+<p>{{t 'admin.license.id'}}: <strong>{{id}}</strong> · {{t 'admin.license.customer'}}: <strong>{{customer}}</strong> · {{t 'admin.license.issued'}}: {{issued}} · {{t 'admin.license.signer'}}: {{signer}}</p>
+{{#if hasRows}}
+<table>
+<thead><tr><th>{{t 'admin.license.module'}}</th><th>{{t 'admin.license.expires'}}</th><th>{{t 'admin.license.state'}}</th></tr></thead>
+<tbody>
+{{#each rows}}
+<tr>
+<td>{{name}}{{#unless installed}} <small>({{t 'admin.license.not_installed'}})</small>{{/unless}}</td>
+<td>{{#if perpetual}}{{t 'admin.license.no_end'}}{{else}}{{expires}}{{/if}}</td>
+<td>
+{{#if isOk}}{{t 'admin.license.state_ok'}}{{/if}}
+{{#if isSoon}}{{t 'admin.license.state_soon' days=daysLeft}}{{/if}}
+{{#if isGrace}}{{t 'admin.license.state_grace'}}{{/if}}
+{{#if isExpired}}{{t 'admin.license.state_expired'}}{{/if}}
+</td>
+</tr>
+{{/each}}
+</tbody>
+</table>
+{{/if}}
+{{else}}
+<p>{{t 'admin.license.none'}}</p>
+{{/if}}
+
+{{#if hasUnlicensed}}
+<h2>{{t 'admin.license.unlicensed'}}</h2>
+<p>{{t 'admin.license.unlicensed_hint'}}</p>
+<ul>{{#each unlicensed}}<li>{{name}}</li>{{/each}}</ul>
+{{/if}}
+
+<h2>{{t 'admin.license.install'}}</h2>
+<p>{{t 'admin.license.install_hint'}}</p>
+<form method="post" action="/admin/license">
+<p><textarea name="license" rows="8" cols="70" required spellcheck="false"></textarea></p>
+<p><button type="submit">{{t 'admin.license.do_install'}}</button></p>
+</form>

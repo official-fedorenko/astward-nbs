@@ -5,6 +5,11 @@ import { createApp } from './core/app.js';
 import { openDatabases } from './core/db/index.js';
 import { loadModules } from './core/modules.js';
 import { readFile } from 'node:fs/promises';
+import { createAgent } from './core/agent.js';
+import { installPackage } from './core/setup/pkg-install.js';
+import { acquireInstallLock } from './core/setup/install-lock.js';
+import { coreRelease } from './core/semver.js';
+import { requestRestart } from './core/supervisor.js';
 
 let config;
 try {
@@ -30,10 +35,35 @@ const app = createApp({ config, log, db });
 
 try {
   const { version } = JSON.parse(await readFile(new URL('./package.json', import.meta.url), 'utf8'));
+  await app.license.load(); // a broken license file does not stop the server: licensed modules are just read-only
+  app.license.watch(); // a new license file (CLI, copied by hand) is picked up within a minute
+  app.onShutdown(() => app.license.unwatch());
   await loadModules(app, { dir: config.dirs.modules, coreVersion: version });
   if (!config.sessionSecret) log.warn('SESSION_SECRET is not set: a publicly known key is used, run node setup.js');
   if (!app.userLoader) log.warn('No user loader (the auth module is not connected): all private routes answer 401');
   await app.initI18n(); // core and module dictionaries; a project dictionary error stops startup
+  // The hub agent (core/agent.js): idle until a hub is connected and switched on (node setup.js hub connect, or /admin/hub).
+  app.agent = createAgent({
+    root: config.root,
+    getInfo: async () => ({
+      core: coreRelease(version),
+      modules: app.modules.loaded.map((name) => ({ name, version: app.modules.manifests.get(name).version })),
+      license: { license: app.license.current },
+    }),
+    setLicense: (text) => app.license.install(text),
+    installPackage: async (buf) => {
+      const release = await acquireInstallLock(config); // the CLI and the admin page take the same lock
+      try { return await installPackage({ config, db: app.db, out() {}, flags: {}, coreVersion: coreRelease(version), deps: {} }, buf); } finally { await release(); }
+    },
+    requestRestart: () => {
+      if (process.env.SUPERVISED !== '1') return false; // nobody would start the server again
+      requestRestart(); // under the built-in supervisor; under a service manager the stop below is enough
+      setTimeout(() => process.kill(process.pid, 'SIGTERM'), 400).unref();
+      return true;
+    },
+    log,
+  });
+  app.onShutdown(() => app.agent.stop());
 } catch (err) {
   log.error('Failed to load modules', err);
   await db.close();
@@ -68,6 +98,7 @@ process.on('unhandledRejection', (reason) => { log.error('unhandledRejection', r
 
 try {
   const addr = await app.listen();
+  app.agent.start();
   log.info(`Server started: ${config.siteUrl} (port ${addr.port}, ${config.nodeEnv})`);
 } catch (err) {
   log.error('Failed to start the server', err);

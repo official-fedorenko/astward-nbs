@@ -1,0 +1,42 @@
+{{layout 'admin'}}
+<h1>{{t 'admin.hub.title'}}</h1>
+<p>{{t 'admin.hub.intro'}}</p>
+
+{{#if connected}}
+<p>{{t 'admin.hub.hub'}}: <strong>{{hubUrl}}</strong> · {{t 'admin.hub.token'}}: ...{{tokenTail}} · {{#if enabled}}{{t 'admin.hub.on'}}{{else}}{{t 'admin.hub.off'}}{{/if}}</p>
+<p>{{t 'admin.hub.last'}}: {{#if lastAt}}{{lastAt}}{{else}}{{t 'admin.hub.never'}}{{/if}}{{#if lastOkAt}} · {{t 'admin.hub.last_ok'}}: {{lastOkAt}}{{/if}}</p>
+{{#if lastError}}<p class="error">{{t 'admin.hub.last_error'}}: {{lastError}}</p>{{/if}}
+{{#if pending}}<p>{{t 'admin.hub.pending' count=pending}}</p>{{/if}}
+
+<form method="post" action="/admin/hub/check"><p><button type="submit">{{t 'admin.hub.check'}}</button></p></form>
+
+{{#if hasAvailable}}
+<h2>{{t 'admin.hub.offered'}}</h2>
+<ul>{{#each available}}<li>{{name}} {{version}}</li>{{/each}}</ul>
+{{/if}}
+
+<h2>{{t 'admin.hub.settings'}}</h2>
+<form method="post" action="/admin/hub/enabled">
+{{#if enabled}}<input type="hidden" name="on" value="0"><button type="submit">{{t 'admin.hub.switch_off'}}</button>{{else}}<input type="hidden" name="on" value="1"><button type="submit">{{t 'admin.hub.switch_on'}}</button>{{/if}}
+</form>
+<h3>{{t 'admin.hub.auto_install'}}: {{#if autoInstall}}{{t 'admin.hub.on'}}{{else}}{{t 'admin.hub.off'}}{{/if}}</h3>
+<p>{{t 'admin.hub.auto_install_hint'}}</p>
+<form method="post" action="/admin/hub/auto-install">
+{{#if autoInstall}}<input type="hidden" name="on" value="0"><button type="submit">{{t 'admin.hub.switch_off'}}</button>{{else}}<input type="hidden" name="on" value="1"><button type="submit">{{t 'admin.hub.allow_install'}}</button>{{/if}}
+</form>
+<h3>{{t 'admin.hub.auto_restart'}}: {{#if autoRestart}}{{t 'admin.hub.on'}}{{else}}{{t 'admin.hub.off'}}{{/if}}</h3>
+{{#unless canRestart}}<p>{{t 'admin.hub.no_supervisor'}}</p>{{/unless}}
+<form method="post" action="/admin/hub/auto-restart">
+{{#if autoRestart}}<input type="hidden" name="on" value="0"><button type="submit">{{t 'admin.hub.switch_off'}}</button>{{else}}<input type="hidden" name="on" value="1"><button type="submit">{{t 'admin.hub.switch_on'}}</button>{{/if}}
+</form>
+
+<h2>{{t 'admin.hub.disconnect'}}</h2>
+<form method="post" action="/admin/hub/disconnect"><p><button type="submit">{{t 'admin.hub.disconnect'}}</button></p></form>
+{{else}}
+<h2>{{t 'admin.hub.connect'}}</h2>
+<form method="post" action="/admin/hub/connect">
+<p><label>{{t 'admin.hub.address'}}<br><input type="text" name="url" placeholder="https://hub.example.com" required size="40"></label></p>
+<p><label>{{t 'admin.hub.token'}}<br><input type="password" name="token" autocomplete="off" required size="40"></label></p>
+<p><button type="submit">{{t 'admin.hub.do_connect'}}</button></p>
+</form>
+{{/if}}
