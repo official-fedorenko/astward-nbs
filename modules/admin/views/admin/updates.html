@@ -2,6 +2,11 @@
 <h1>{{t 'admin.updates.title'}}</h1>
 <p>{{t 'admin.updates.intro'}}</p>
 
+<h2>{{t 'admin.updates.core'}}</h2>
+<p>{{t 'admin.updates.core_version'}}: <strong>{{coreVersion}}</strong></p>
+{{#if corePending}}<p>{{t 'admin.updates.core_pending' change=corePending}}</p>{{/if}}
+{{#if hasCoreLast}}<p>{{#if coreRolledBack}}{{t 'admin.updates.core_rolled_back' from=coreLastFrom to=coreLastTo at=coreLastAt reason=coreLastReason}}{{else}}{{t 'admin.updates.core_confirmed' from=coreLastFrom to=coreLastTo at=coreLastAt}}{{/if}}</p>{{/if}}
+
 {{#if restartPending}}
 <div class="card">
 <p>{{t 'admin.updates.restart_needed'}}</p>

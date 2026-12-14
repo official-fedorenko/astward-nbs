@@ -17,7 +17,7 @@
 {{#if isSame}}<p>{{t 'admin.updates.same'}}</p>{{/if}}
 
 {{#if canInstall}}
-<p>{{t 'admin.updates.warning'}}</p>
+{{#if isCore}}<p><strong>{{t 'admin.updates.core_warning'}}</strong></p>{{else}}<p>{{t 'admin.updates.warning'}}</p>{{/if}}
 <form method="post" action="/admin/updates/install" style="display:inline">
 <input type="hidden" name="token" value="{{token}}">
 <button type="submit">{{#if isUpgrade}}{{t 'admin.updates.do_upgrade'}}{{else}}{{t 'admin.updates.do_install'}}{{/if}}</button>

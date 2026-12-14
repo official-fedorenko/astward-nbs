@@ -29,7 +29,7 @@ const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 const CMD_ID_RE = /^[A-Za-z0-9_.:-]{1,100}$/;
 
 export class AgentError extends Error {
-  constructor(message) { super(message); this.name = 'AgentError'; }
+  constructor(message, { retryAfterSec } = {}) { super(message); this.name = 'AgentError'; this.retryAfterSec = retryAfterSec; }
 }
 
 const isLocal = (host) => host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
@@ -98,13 +98,17 @@ export function createAgent({ root, getInfo, setLicense, installPackage, request
   let running = false;
   let failures = 0;
   let stopped = true;
+  let notBefore = 0; // the hub asked to wait (429 Retry-After): no check-in before this time, the manual one included
 
   const headers = (state) => ({ Authorization: `Bearer ${state.token}`, 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'astward-nbs-agent/1' });
 
   async function request(state, url, init = {}) {
     const res = await fetchFn(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(init.timeoutMs ?? REQUEST_TIMEOUT_MS) });
     if (res.status === 401) throw new AgentError('The hub refused the token (revoked or wrong)');
-    if (res.status === 429) throw new AgentError('The hub asks to slow down (429)');
+    if (res.status === 429) {
+      const sec = Number.parseInt(res.headers.get('retry-after') ?? '', 10);
+      throw new AgentError('The hub asks to slow down (429)', { retryAfterSec: Number.isFinite(sec) && sec > 0 ? Math.min(sec, MAX_BACKOFF_SEC) : MIN_SEC });
+    }
     if (!res.ok) throw new AgentError(`The hub answered ${res.status}`);
     return res;
   }
@@ -143,6 +147,10 @@ export function createAgent({ root, getInfo, setLicense, installPackage, request
   /** One round with the hub. Returns { ok, nextSec, installed } and never throws. */
   async function checkin() {
     if (running) return { ok: false, busy: true };
+    if (now() < notBefore) {
+      const wait = Math.ceil((notBefore - now()) / 1000);
+      return { ok: false, nextSec: Math.max(wait, 1), error: `The hub asked to wait: try again in ${wait} s` };
+    }
     running = true;
     let state;
     try {
@@ -194,7 +202,9 @@ export function createAgent({ root, getInfo, setLicense, installPackage, request
       failures += 1;
       log?.warn(`Hub check-in failed: ${err.message}`);
       try { if (state) { state.lastError = String(err.message).slice(0, 300); await saveState(root, state); } } catch { /* the state file is the user's to fix */ }
-      return { ok: false, nextSec: Math.min(MAX_BACKOFF_SEC, MIN_SEC * 2 ** Math.min(failures - 1, 6)), error: err.message };
+      let nextSec = Math.min(MAX_BACKOFF_SEC, MIN_SEC * 2 ** Math.min(failures - 1, 6));
+      if (err.retryAfterSec) { nextSec = Math.max(nextSec, err.retryAfterSec); notBefore = now() + err.retryAfterSec * 1000; }
+      return { ok: false, nextSec, error: err.message };
     } finally {
       running = false;
     }

@@ -377,6 +377,8 @@ export function createApp({ config, log, db, passwordOptions, loginLimitOptions 
         const bm = /^Bearer ([A-Za-z0-9._~+/=-]{16,512})$/.exec(String(req.headers.authorization ?? ''));
         if (!bm) throw new HttpError(401, undefined, { headers: { 'WWW-Authenticate': 'Bearer' } });
         req.bearerToken = bm[1];
+        // The token is checked before the body is read: an unknown caller cannot make the server buffer and parse a body.
+        if (o.authorize && !(await o.authorize(req))) throw new HttpError(401, undefined, { headers: { 'WWW-Authenticate': 'Bearer error="invalid_token"' } });
       }
       if (BODY_METHODS.has(req.method) && !o.bearer) {
         const csrf = checkCsrf(req, config);

@@ -17,5 +17,10 @@ if (shouldSupervise()) {
   supervise((await import('node:url')).fileURLToPath(import.meta.url));
 } else {
   listenForStop();
+  // A core update that is on probation: roll it back if the previous start crashed (a service manager restarts without a supervisor).
+  const { guardStart } = await import('./core/core-rollback.js');
+  const { dirname } = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  await guardStart(dirname(fileURLToPath(import.meta.url)), { log: { warn: (m) => console.error(m), error: (m) => console.error(m) } });
   await import('./server.js');
 }

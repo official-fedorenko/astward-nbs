@@ -4,7 +4,7 @@
 import { mkdir, writeFile, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import { join, dirname, resolve, basename } from 'node:path';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
-import { openPackage, buildPackage, generateKeyPair, readTrust, writeTrust, publicKeyFromString, PackageError, TRUST_FILE, LIMITS, tmpSuffix } from '../pkg.js';
+import { openPackage, buildPackage, buildCorePackage, generateKeyPair, readTrust, writeTrust, publicKeyFromString, PackageError, TRUST_FILE, LIMITS, tmpSuffix } from '../pkg.js';
 import { ManifestError } from '../modules.js';
 import { readLock, writeLock } from './lock.js';
 import { exists, removeTree } from '../fsutil.js';
@@ -34,6 +34,7 @@ export async function previewPackage(ctx, buf, { force = false, restore = false 
   const { config } = ctx;
   let pkg;
   try { pkg = openPackage(buf, { trusted: await readTrust(config.root) }); } catch (err) { throw asCommandError(err); }
+  if (pkg.kind === 'core') throw new CommandError('This is a core package: install it with "node setup.js core install" or on the Updates page');
   const { name, module: manifest } = pkg;
   const problems = [];
   if (TEMPLATE_MODULES.has(name)) throw new CommandError(`"${name}" is part of the template and is updated together with the core, not with a package`);
@@ -171,6 +172,7 @@ export async function restorePackages(ctx, names, lock) {
 const PKG_HELP = `Usage:
   node setup.js pkg keygen <id> [--out <file>]                         create a signing key pair (vendor side)
   node setup.js pkg build <module folder> --key <private key> --signer <id> [--out <file>] [--force]
+  node setup.js pkg build-core <project folder> --key <private key> --signer <id> [--out <file>] [--force]   a core package
   node setup.js pkg verify <file>                                      check the signature and contents
   node setup.js pkg install <file> [--force] [--yes]                   install or upgrade a module from a package
   node setup.js pkg list                                               modules installed from packages
@@ -212,9 +214,22 @@ export async function cmdPkg(ctx, args) {
       out(`SHA-256: ${opened.sha256}`);
       return 0;
     }
+    if (sub === 'build-core' && a1 && !a2) {
+      if (!flags.key || !flags.signer) throw new CommandError('build-core needs --key <private key file> and --signer <key id>');
+      let privateKey;
+      try { privateKey = await readFile(resolve(flags.key), 'utf8'); } catch { throw new CommandError(`${flags.key}: cannot read the private key`); }
+      const buf = await buildCorePackage({ dir: resolve(a1), privateKey, signer: flags.signer });
+      const opened = openPackage(buf, { trusted: new Map([[flags.signer, derivePublic(privateKey)]]) }); // a self-check of what was just built
+      const file = resolve(flags.out ?? `core-${opened.version}.nbspkg`);
+      if (!flags.force && await exists(file)) throw new CommandError(`${file} already exists (use --force to overwrite)`);
+      await writeFile(file, buf);
+      out(`Core package ${basename(file)}: core ${opened.version}, ${opened.files.length} files, ${(buf.length / 1024).toFixed(1)} KB, signed by "${opened.signer}".`);
+      out(`SHA-256: ${opened.sha256}`);
+      return 0;
+    }
     if (sub === 'verify' && a1 && !a2) {
       const pkg = openPackage(await readPackageFile(a1), { trusted: await readTrust(config.root) });
-      out(`OK: ${pkg.name} ${pkg.version}, ${pkg.files.length} files, signed by "${pkg.signer}" (${pkg.created || 'no date'}).`);
+      out(`OK: ${pkg.kind === 'core' ? 'core package' : pkg.name} ${pkg.version}, ${pkg.files.length} files, signed by "${pkg.signer}" (${pkg.created || 'no date'}).`);
       out(`SHA-256: ${pkg.sha256}`);
       return 0;
     }

@@ -7,7 +7,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { mkdir, writeFile, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
-import { LIMITS, readTrust, sha256 } from '../../core/pkg.js';
+import { LIMITS, readTrust, sha256, peekKind } from '../../core/pkg.js';
+import { previewCore, applyCore, coreStatus } from '../../core/setup/core-update.js';
 import { previewPackage, installPackage, packagesDir } from '../../core/setup/pkg-install.js';
 import { readLock } from '../../core/setup/lock.js';
 import { CommandError } from '../../core/setup/commands.js';
@@ -42,7 +43,10 @@ export function registerUpdates(app, { render, back, opts }) {
     }
   }
 
+  // A core package and a module package go through the same upload and review; only the installer differs.
+  const preview = (buf) => (peekKind(buf) === 'core' ? previewCore(ctx(), buf) : previewPackage(ctx(), buf));
   const view = (pkg, current, action, problems) => ({
+    isCore: pkg.kind === 'core',
     name: pkg.name, version: pkg.version, signer: pkg.signer, created: pkg.created, current: current ?? '',
     files: pkg.files.length, isUpgrade: action === 'upgrade', isSame: action === 'same', problems, canInstall: action !== 'same' && !problems.length,
     hash: pkg.sha256.slice(0, 16),
@@ -55,9 +59,13 @@ export function registerUpdates(app, { render, back, opts }) {
     let keys = [];
     let trustProblem = '';
     try { keys = [...(await readTrust(config.root)).keys()].map((id) => ({ id })); } catch (err) { trustProblem = err.message; }
+    const core = await coreStatus(config.root).catch(() => null);
     const reason = reasons.get(req.user.id) ?? '';
     reasons.delete(req.user.id);
     return render(req, res, 'admin/updates', {
+      coreVersion: core?.version ?? '', corePending: core?.pending ? `${core.pending.from} → ${core.pending.to}` : '',
+      hasCoreLast: !!core?.last, coreLastFrom: core?.last?.from ?? '', coreLastTo: core?.last?.to ?? '', coreLastAt: String(core?.last?.at ?? '').slice(0, 19).replace('T', ' '),
+      coreRolledBack: core?.last?.state === 'rolled-back', coreLastReason: core?.last?.reason ?? '',
       installed, hasInstalled: installed.length > 0, keys, hasKeys: keys.length > 0, trustProblem,
       restartPending, canRestart: supervised, maxMb: LIMITS.packageBytes / 1024 / 1024,
       toasts: reason ? [{ type: 'error', text: reason }] : [],
@@ -75,7 +83,7 @@ export function registerUpdates(app, { render, back, opts }) {
     try {
       await sweepIncoming();
       if ([...incoming.values()].filter((e) => e.userId === req.user.id).length >= INCOMING_MAX_PER_USER) return res.json({ ok: false, error: app.t(req.lang, 'admin.msg.update_busy') }, 429);
-      const { pkg } = await previewPackage(ctx(), buf);
+      const { pkg } = await preview(buf);
       await mkdir(incomingDir, { recursive: true });
       const token = randomBytes(16).toString('hex');
       const file = join(incomingDir, `${token}.nbspkg`);
@@ -99,7 +107,7 @@ export function registerUpdates(app, { render, back, opts }) {
     const e = await takeIncoming(req, req.params.token);
     if (!e) return back(res, '/admin/updates', 'update_bad_token');
     let preview;
-    try { preview = await previewPackage(ctx(), await readFile(e.file)); } catch (err) {
+    try { preview = await (async (b) => (peekKind(b) === 'core' ? previewCore(ctx(), b) : previewPackage(ctx(), b)))(await readFile(e.file)); } catch (err) {
       reasons.set(req.user.id, err instanceof CommandError ? err.message : app.t(req.lang, 'admin.msg.update_read'));
       return back(res, '/admin/updates', 'update_failed');
     }
@@ -119,7 +127,9 @@ export function registerUpdates(app, { render, back, opts }) {
       const buf = await readFile(e.file);
       if (sha256(buf) !== e.sha) outcome = 'update_bad_token'; // the stored file changed: refuse
       else {
-        const result = await installPackage(ctx(), buf);
+        const result = peekKind(buf) === 'core'
+          ? await applyCore(ctx(), buf).then((r) => ({ name: 'core', version: r.version, previous: r.previous, status: r.status === 'same' ? 'same' : 'upgraded' }))
+          : await installPackage(ctx(), buf);
         await app.audit({ userId: req.user.id, action: 'admin.update.install', target: result.name, details: { version: result.version, previous: result.previous, status: result.status, sha256: e.sha }, req });
         if (result.status !== 'same') restartPending = true;
         outcome = result.status === 'same' ? 'update_same' : 'update_installed';

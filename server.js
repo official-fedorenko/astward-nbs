@@ -10,6 +10,9 @@ import { installPackage } from './core/setup/pkg-install.js';
 import { acquireInstallLock } from './core/setup/install-lock.js';
 import { coreRelease } from './core/semver.js';
 import { requestRestart } from './core/supervisor.js';
+import { peekKind } from './core/pkg.js';
+import { applyCore } from './core/setup/core-update.js';
+import { confirmPending, CONFIRM_AFTER_MS } from './core/core-rollback.js';
 
 let config;
 try {
@@ -53,7 +56,11 @@ try {
     setLicense: (text) => app.license.install(text),
     installPackage: async (buf) => {
       const release = await acquireInstallLock(config); // the CLI and the admin page take the same lock
-      try { return await installPackage({ config, db: app.db, out() {}, flags: {}, coreVersion: coreRelease(version), deps: {} }, buf); } finally { await release(); }
+      const ctx = { config, db: app.db, out() {}, flags: {}, coreVersion: coreRelease(version), deps: {} };
+      try {
+        if (peekKind(buf) === 'core') { const r = await applyCore(ctx, buf); return { name: 'core', version: r.version, status: r.status }; } // the signature is checked inside
+        return await installPackage(ctx, buf);
+      } finally { await release(); }
     },
     requestRestart: () => {
       if (process.env.SUPERVISED !== '1') return false; // nobody would start the server again
@@ -99,6 +106,8 @@ process.on('unhandledRejection', (reason) => { log.error('unhandledRejection', r
 try {
   const addr = await app.listen();
   app.agent.start();
+  // A core update on probation: if this server has run long enough, the update is final (core/core-rollback.js).
+  setTimeout(() => { confirmPending(config.root, { log }).catch((err) => log.error('Core update confirmation failed', err)); }, CONFIRM_AFTER_MS).unref();
   log.info(`Server started: ${config.siteUrl} (port ${addr.port}, ${config.nodeEnv})`);
 } catch (err) {
   log.error('Failed to start the server', err);

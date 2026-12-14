@@ -85,7 +85,7 @@ node setup.js passwd <login>   # a command of the auth module, delegated to it
 
 A module runs code with the server's privileges, so a confirmation is requested before installing and updating (or use the `--yes` flag). The module version is pinned in `modules.lock` (tag and commit SHA). Only `https://github.com/...` addresses are supported, not private repositories. npm package install scripts are not run (`--ignore-scripts`). Modules cannot be installed from a git address in the web admin; the one way to install code from the admin is a signed package (below).
 
-`remove` keeps the module's tables and data; `--purge`, after a separate confirmation, deletes the `data/<name>` folder and the `<name>.*` settings, and only lists the tables (drop them manually after making a backup). The core, `auth` and `admin` are not updated by the `update` command: in project copies the core is updated manually (compare with the template).
+`remove` keeps the module's tables and data; `--purge`, after a separate confirmation, deletes the `data/<name>` folder and the `<name>.*` settings, and only lists the tables (drop them manually after making a backup). The core, `auth` and `admin` are not updated by the `update` command: they are updated together by a signed core package (see below).
 
 ### Signed packages (.nbspkg)
 
@@ -225,7 +225,7 @@ File uploads go through the route's `bodyLimit` and `app.readBody`. Note: the se
 
 - SQLite is synchronous: heavy analytics is better kept in Postgres.
 - The `0600` permissions on `.env` take effect on Linux and macOS; on Windows the file inherits the folder's permissions.
-- In project copies the core is updated manually.
+- In project copies the core is updated by a signed core package: `node setup.js core install core-X.Y.Z.nbspkg` or the Updates page (the vendor builds it with `node setup.js pkg build-core . --key vendor.key --signer vendor`). A database backup is made first; after the restart the new version has to run for 30 seconds, otherwise the previous one is put back by itself (and the database too, if the new version had changed its schema). Do not edit core files in a project: an update replaces them; change `views/`, `public/`, your own modules and themes instead, which an update never overwrites.
 
 ## Status
 

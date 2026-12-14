@@ -319,5 +319,11 @@
   "admin.hub.not_connected": "Хаб не подключён.",
   "admin.msg.hub_saved": "Сохранено.",
   "admin.msg.hub_failed": "Настройки хаба не сохранены.",
-  "admin.msg.hub_checked": "Хаб ответил."
+  "admin.msg.hub_checked": "Хаб ответил.",
+  "admin.updates.core": "Ядро",
+  "admin.updates.core_version": "Установленная версия ядра",
+  "admin.updates.core_pending": "Обновление ядра {change} на проверке. Если после перезапуска новая версия не проработает 30 секунд, предыдущая вернётся сама.",
+  "admin.updates.core_confirmed": "Последнее обновление ядра: {from} → {to}, подтверждено ({at} UTC).",
+  "admin.updates.core_rolled_back": "Последнее обновление ядра {from} → {to} откачено ({at} UTC): {reason}.",
+  "admin.updates.core_warning": "Будет заменён код ядра и модулей auth и admin (ваши данные, настройки, другие модули и файлы проекта не трогаются). Сначала делается копия базы. После перезапуска новая версия должна проработать 30 секунд, иначе предыдущая вернётся сама."
 }

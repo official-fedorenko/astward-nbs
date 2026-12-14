@@ -3,6 +3,8 @@
 // Not used (the server runs directly) when: the child itself (NBS_CHILD), an external supervisor is declared (SUPERVISED=1,
 // systemd from deploy/install.sh), it is switched off (NBS_SUPERVISOR=0), or Node watches files (`npm run dev`: it restarts itself).
 import { spawn } from 'node:child_process';
+import { dirname } from 'node:path';
+import { rollbackPending } from './core-rollback.js'; // loaded now, so that a core update cannot replace the code that rolls it back
 
 const STOP_GRACE_MS = 35_000; // a bit over the server's own forced-exit timeout (30 s)
 
@@ -12,7 +14,8 @@ export function shouldSupervise(env = process.env, execArgv = process.execArgv) 
 }
 
 // Parent side. Resolves never: the parent exits with the child's code.
-export function supervise(script, { spawnFn = spawn, exit = process.exit, env = process.env } = {}) {
+// A crash while a core update is on probation (core/core-rollback.js) puts the old files back and starts the old version.
+export function supervise(script, { spawnFn = spawn, exit = process.exit, env = process.env, rollback = rollbackPending, root = dirname(script), log = console } = {}) {
   let child = null;
   let restart = false;
   let stopping = false;
@@ -25,8 +28,13 @@ export function supervise(script, { spawnFn = spawn, exit = process.exit, env = 
     });
     child.on('message', (m) => { if (m === 'restart') restart = true; });
     child.on('error', (err) => { console.error('Cannot start the server process:', err.message); exit(1); });
-    child.on('exit', (code, signal) => {
+    child.on('exit', async (code, signal) => {
       if (restart && !stopping) return start();
+      if (code !== 0 && !stopping) {
+        let rolled = null;
+        try { rolled = await rollback(root, { reason: 'the new version crashed', log: { warn: (m) => log.warn?.(m), error: (m) => log.error?.(m) } }); } catch (err) { log.error?.(`Core update rollback failed: ${err.message}`); }
+        if (rolled) return start(); // the old files are back: run them
+      }
       exit(code ?? (signal ? 1 : 0));
     });
   }

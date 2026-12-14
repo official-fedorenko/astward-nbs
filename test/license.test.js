@@ -157,3 +157,33 @@ test('bearer routes: no CSRF check, the token is required and passed to the hand
   assert.throws(() => bad.router.post('/api/x', () => {}, { bearer: 'yes' }), /true or false/);
   bad.abandon();
 });
+
+test('bearer routes with authorize: the token is checked before the body is read', async () => {
+  let handled = 0;
+  const s = app.router.scoped('free');
+  s.router.post('/api/guarded', (req, res) => { handled += 1; res.json({ client: req.client }); }, {
+    bearer: true, bodyLimit: 10,
+    authorize: async (req) => { if (req.bearerToken !== 'G'.repeat(40)) return false; req.client = 'acme'; return true; },
+  });
+  s.commit();
+  const post = (token, body) => new Promise((resolve, reject) => {
+    const r = http.request({ port, host: '127.0.0.1', path: '/api/guarded', method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } }, (res) => {
+      let text = '';
+      res.on('data', (c) => { text += c; });
+      res.on('end', () => resolve({ status: res.statusCode, text, headers: res.headers }));
+    });
+    r.on('error', reject);
+    r.end(body);
+  });
+  const big = JSON.stringify({ x: 'y'.repeat(1000) }); // over the bodyLimit: a 413 would mean the body was read first
+  const refused = await post('W'.repeat(40), big);
+  assert.equal(refused.status, 401);
+  assert.match(refused.headers['www-authenticate'], /invalid_token/);
+  assert.equal(handled, 0);
+  const ok = await post('G'.repeat(40), '{}');
+  assert.equal(ok.status, 200);
+  assert.deepEqual(JSON.parse(ok.text), { client: 'acme' });
+  const bad = app.router.scoped('free');
+  assert.throws(() => bad.router.post('/api/y', () => {}, { authorize: () => true }), /only with bearer/);
+  bad.abandon();
+});

@@ -15,12 +15,13 @@ import { COMMANDS as BASE_COMMANDS, CommandError, installRootDeps } from './comm
 import { cmdPkg } from './pkg-install.js';
 import { cmdLicense } from './license-cmd.js';
 import { cmdHub } from './hub-cmd.js';
+import { cmdCore } from './core-update.js';
 import { acquireInstallLock } from './install-lock.js';
 import { installBundled, installedCodes, listBundled } from '../langs.js';
 import { readFile } from 'node:fs/promises';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const COMMANDS = { ...BASE_COMMANDS, pkg: cmdPkg, license: cmdLicense, hub: cmdHub }; // pkg lives in its own file, which imports commands.js
+const COMMANDS = { ...BASE_COMMANDS, pkg: cmdPkg, license: cmdLicense, hub: cmdHub, core: cmdCore }; // pkg lives in its own file, which imports commands.js
 const PLANNED = Object.keys(COMMANDS);
 const LOCKED = new Set(['add', 'update', 'remove', 'install']);
 
@@ -48,6 +49,7 @@ Module and backup commands:
   pkg keygen | build | verify | install | list | trust            signed module packages (run "pkg" for details)
   license show | install <file> | sign <payload.json>              the signed license (run "license" for details)
   hub connect | status | enable | disable | auto-install | disconnect  the hub agent (run "hub" for details)
+  core status | install <file> | rollback                         update the core from a signed core package (run "core" for details)
 Package flags: --key <private key file>, --signer <key id>, --out <file>, --force`;
 
 const OPTIONS = {

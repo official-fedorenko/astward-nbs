@@ -140,3 +140,22 @@ test('without a connected hub nothing is sent', async () => {
   assert.match((await agent.checkin()).error, /not connected/);
   assert.equal(calls.length, 0);
 });
+
+test('429 with Retry-After: the next check-in waits that long, a manual one too', async () => {
+  let clock = 1_000_000;
+  const calls = [];
+  const agent = createAgent({
+    root, now: () => clock,
+    fetchFn: async (url, init) => { calls.push(url); return new Response('{"error":"slow"}', { status: 429, headers: { 'Retry-After': '120' } }); },
+    getInfo: async () => ({ core: '0.1.0', modules: [], license: null }), setLicense: async () => {}, installPackage: async () => {},
+  });
+  const r = await agent.checkin();
+  assert.equal(r.ok, false);
+  assert.equal(r.nextSec, 120);
+  const early = await agent.checkin();
+  assert.match(early.error, /asked to wait/);
+  assert.equal(calls.length, 1, 'nothing was sent while waiting');
+  clock += 121_000;
+  await agent.checkin();
+  assert.equal(calls.length, 2);
+});

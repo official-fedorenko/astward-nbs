@@ -166,5 +166,11 @@
   "admin.hub.not_connected": "No hub is connected.",
   "admin.msg.hub_saved": "Saved.",
   "admin.msg.hub_failed": "The hub settings were not saved.",
-  "admin.msg.hub_checked": "The hub answered."
+  "admin.msg.hub_checked": "The hub answered.",
+  "admin.updates.core": "Core",
+  "admin.updates.core_version": "Installed core version",
+  "admin.updates.core_pending": "Core update {change}: on probation. If the new version does not run for 30 seconds after the restart, the previous one is put back by itself.",
+  "admin.updates.core_confirmed": "Last core update: {from} → {to}, confirmed ({at} UTC).",
+  "admin.updates.core_rolled_back": "Last core update {from} → {to} was rolled back ({at} UTC): {reason}.",
+  "admin.updates.core_warning": "This replaces the code of the core and of the auth and admin modules (not your data, settings, other modules or project files). A database backup is made first. After the restart the new version has to run for 30 seconds; if it fails, the previous version is put back by itself."
 }

@@ -130,7 +130,8 @@ test('a manifest signed by a trusted key still cannot smuggle bad paths, sizes o
   assert.throws(() => open(craft({ ...meta, files: [] }, payload)), /no files/);
   assert.throws(() => open(craft({ ...meta, files, surprise: true }, payload)), /unknown field/);
   assert.throws(() => open(craft({ ...meta, format: 2, files }, payload)), /unsupported package format/);
-  assert.throws(() => open(craft({ ...meta, kind: 'core', files }, payload)), /unsupported package kind/);
+  assert.throws(() => open(craft({ ...meta, kind: 'theme', files }, payload)), /unsupported package kind/);
+  assert.throws(() => open(craft({ ...meta, kind: 'core', name: 'core', files }, payload)), /not a path a core package may contain/);
   assert.throws(() => open(craft({ ...meta, signer: 'Acme!', files }, payload)), /signer/);
 });
 

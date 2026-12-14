@@ -2,7 +2,7 @@
 // Knows nothing about HTTP objects or the language prefix: server.js and i18n handle those.
 
 const METHODS = ['get', 'post', 'put', 'patch', 'delete'];
-const OPTION_KEYS = new Set(['private', 'roles', 'noindex', 'public', 'bodyLimit', 'lang', 'langs', 'loginLimit', 'area', 'bearer']);
+const OPTION_KEYS = new Set(['private', 'roles', 'noindex', 'public', 'bodyLimit', 'lang', 'langs', 'loginLimit', 'area', 'bearer', 'authorize']);
 const PARAM_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 function fail(method, path, msg) {
@@ -45,6 +45,7 @@ export function normalizeOptions(method, path, options = {}) {
     if (o.private || o.roles || o.public || o.loginLimit) fail(method, path, 'bearer is incompatible with private, roles, public and loginLimit (the route never uses the session)');
     o.noindex = true;
   }
+  if (o.authorize !== undefined && (typeof o.authorize !== 'function' || !o.bearer)) fail(method, path, 'authorize: a function (req) => boolean, only with bearer: true');
   if (o.roles) o.private = true; // roles implies private
   if (o.private) o.noindex = true; // private implies noindex
   if (o.public && (o.private || o.noindex || o.lang === false)) {

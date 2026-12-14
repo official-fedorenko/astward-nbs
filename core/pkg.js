@@ -7,6 +7,7 @@
 //   signature              64 bytes, Ed25519 over "nbspkg1\0" + manifest bytes (exactly as stored)
 //   payload                gzip of the file contents, concatenated in the order of manifest.files
 //
+// kind is "module" (a module folder, name = the module) or "core" (the template's own code, name "core"; see coreFilesAllowed).
 // The signature covers the manifest; the manifest lists the SHA-256 of every file, so the whole package is covered.
 // Nothing is trusted before the signature is checked against a key listed in trust.json. A package is data: opening it
 // never executes anything, and installing it only writes files that passed the checks below.
@@ -155,6 +156,57 @@ export async function buildPackage({ dir, privateKey, signer, created = new Date
   return Buffer.concat([MAGIC, head, manifest, signature, gzipSync(Buffer.concat(chunks), { level: 9 })]);
 }
 
+// --- the core package ----------------------------------------------------------------------------------
+// kind "core": the code of the template itself. Only these paths can be in it, so that a signed package can never overwrite
+// data, settings, keys, locks, other modules, installed themes or project files.
+export const CORE_FILES = Object.freeze(['package.json', 'start.js', 'server.js', 'setup.js', 'config.js']);
+export const CORE_DIRS = Object.freeze(['core', 'i18n', 'packs', 'public', 'views', 'deploy', 'docs', 'themes/default', 'modules/auth', 'modules/admin']);
+// Project layers: a core package only adds these files when missing, it never overwrites a file the project may have changed.
+export const PROJECT_OWNED = Object.freeze(['views/', 'public/']);
+export const CORE_REQUIRED = Object.freeze(['package.json', 'start.js', 'server.js', 'setup.js', 'config.js', 'core/app.js', 'core/pkg.js', 'modules/auth/module.json', 'modules/admin/module.json']);
+const VERSION_RE = /^\d+\.\d+\.\d+$/;
+
+export const isCorePath = (path) => CORE_FILES.includes(path) || CORE_DIRS.some((d) => path.startsWith(`${d}/`));
+export const isProjectOwned = (path) => PROJECT_OWNED.some((d) => path.startsWith(d));
+
+/** Packs the core of a template checkout (only the allowed paths) and signs it. The version is taken from package.json. */
+export async function buildCorePackage({ dir, privateKey, signer, created = new Date().toISOString() }) {
+  if (!SIGNER_RE.test(signer ?? '')) fail('signer: a key id of lowercase letters, digits, dot, hyphen and underscore');
+  let pj;
+  try { pj = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8')); } catch { return fail(`${dir}: package.json is missing or invalid`); }
+  if (!isObject(pj) || typeof pj.version !== 'string' || !VERSION_RE.test(pj.version)) fail('package.json: "version" must be like 1.2.3');
+  const found = [];
+  for (const name of CORE_FILES) {
+    try { if ((await lstat(join(dir, name))).isFile()) found.push({ path: name, abs: join(dir, name) }); } catch { /* checked below */ }
+  }
+  for (const d of CORE_DIRS) {
+    const abs = join(dir, ...d.split('/'));
+    let st;
+    try { st = await lstat(abs); } catch { continue; }
+    if (!st.isDirectory()) continue;
+    for (const f of await collectFiles(abs)) found.push({ path: `${d}/${f.path}`, abs: f.abs });
+  }
+  for (const need of CORE_REQUIRED) if (!found.some((f) => f.path === need)) fail(`the core package needs ${need}`);
+  const files = [];
+  const chunks = [];
+  let total = 0;
+  for (const f of found) {
+    checkPackagePath(f.path);
+    const data = await readFile(f.abs);
+    total += data.length;
+    if (data.length > LIMITS.fileBytes || total > LIMITS.totalBytes || files.length >= LIMITS.files) fail('the core is too large for a package');
+    files.push({ path: f.path, size: data.length, sha256: sha256(data) });
+    chunks.push(data);
+  }
+  const manifest = Buffer.from(JSON.stringify({ format: FORMAT, kind: 'core', name: 'core', version: pj.version, created, signer, files }), 'utf8');
+  if (manifest.length > LIMITS.manifestBytes) fail('the package manifest is too large');
+  let signature;
+  try { signature = sign(null, Buffer.concat([SIGN_PREFIX, manifest]), createPrivateKey(privateKey)); } catch { return fail('the private key cannot be used (an Ed25519 key in PEM format is expected)'); }
+  const head = Buffer.alloc(4);
+  head.writeUInt32BE(manifest.length);
+  return Buffer.concat([MAGIC, head, manifest, signature, gzipSync(Buffer.concat(chunks), { level: 9 })]);
+}
+
 // --- opening -----------------------------------------------------------------------------------------
 
 /**
@@ -178,7 +230,8 @@ export function openPackage(buf, { trusted }) {
   if (!isObject(manifest)) fail('the package manifest must be an object');
   for (const key of Object.keys(manifest)) if (!MANIFEST_KEYS.has(key)) fail(`the package manifest has an unknown field "${key.slice(0, 40)}"`);
   if (manifest.format !== FORMAT) fail(`unsupported package format ${String(manifest.format).slice(0, 20)} (this server reads format ${FORMAT})`);
-  if (manifest.kind !== 'module') fail(`unsupported package kind "${String(manifest.kind).slice(0, 20)}"`);
+  if (manifest.kind !== 'module' && manifest.kind !== 'core') fail(`unsupported package kind "${String(manifest.kind).slice(0, 20)}"`);
+  const isCore = manifest.kind === 'core';
   if (typeof manifest.signer !== 'string' || !SIGNER_RE.test(manifest.signer)) fail('the package has no valid signer');
 
   // The signature comes first: everything else in the manifest is untrusted until it is checked.
@@ -195,7 +248,8 @@ export function openPackage(buf, { trusted }) {
     if (!isObject(f) || Object.keys(f).some((k) => !['path', 'size', 'sha256'].includes(k))) fail('a file entry in the manifest is malformed');
     checkPackagePath(f.path);
     // The builder never packs these, so a package that has them was not made by it: dependencies are installed on the target from module.json.
-    if (f.path.split('/').includes('node_modules') || f.path === 'package.json' || f.path === 'package-lock.json') fail(`${f.path}: not allowed in a package (dependencies are listed in module.json)`);
+    if (f.path.split('/').includes('node_modules') || f.path === 'package-lock.json' || (f.path === 'package.json' && !isCore)) fail(`${f.path}: not allowed in a package (dependencies are listed in module.json)`);
+    if (isCore && !isCorePath(f.path)) fail(`${f.path}: not a path a core package may contain`);
     if (seen.has(f.path.toLowerCase())) fail(`${f.path}: listed twice (or differs only by letter case)`);
     seen.add(f.path.toLowerCase());
     if (!Number.isSafeInteger(f.size) || f.size < 0 || f.size > LIMITS.fileBytes) fail(`${f.path}: bad size`);
@@ -218,6 +272,14 @@ export function openPackage(buf, { trusted }) {
     files.push({ path: f.path, data: chunk });
   }
 
+  if (isCore) {
+    if (manifest.name !== 'core' || typeof manifest.version !== 'string' || !VERSION_RE.test(manifest.version)) fail('a core package is named "core" and has a version like 1.2.3');
+    for (const need of CORE_REQUIRED) if (!files.some((f) => f.path === need)) fail(`the core package has no ${need}`);
+    let pj;
+    try { pj = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(files.find((f) => f.path === 'package.json').data)); } catch { return fail('package.json in the package is not valid JSON'); }
+    if (!isObject(pj) || pj.version !== manifest.version) fail('package.json says another version than the manifest');
+    return { kind: 'core', name: 'core', version: manifest.version, created: typeof manifest.created === 'string' ? manifest.created.slice(0, 40) : '', signer: manifest.signer, module: null, packageJson: pj, files, sha256: sha256(buf) };
+  }
   const mj = files.find((f) => f.path === 'module.json');
   if (!mj) fail('the package has no module.json');
   let module;
@@ -229,7 +291,18 @@ export function openPackage(buf, { trusted }) {
   for (const rel of [module.entry, module.setup, ...Object.values(module.commands)]) {
     if (rel !== undefined && !exact.has(rel)) fail(`module.json points to ${rel}, which is not in the package`);
   }
-  return { name: module.name, version: module.version, created: typeof manifest.created === 'string' ? manifest.created.slice(0, 40) : '', signer: manifest.signer, module, files, sha256: sha256(buf) };
+  return { kind: 'module', name: module.name, version: module.version, created: typeof manifest.created === 'string' ? manifest.created.slice(0, 40) : '', signer: manifest.signer, module, files, sha256: sha256(buf) };
+}
+
+/** The kind of a package ("module" or "core") read from the manifest WITHOUT checking anything: only to pick the installer, which opens it properly. */
+export function peekKind(buf) {
+  try {
+    if (!Buffer.isBuffer(buf) || !buf.subarray(0, MAGIC.length).equals(MAGIC)) return null;
+    const len = buf.readUInt32BE(MAGIC.length);
+    if (len > LIMITS.manifestBytes) return null;
+    const kind = JSON.parse(buf.subarray(MAGIC.length + 4, MAGIC.length + 4 + len).toString('utf8')).kind;
+    return kind === 'core' || kind === 'module' ? kind : null;
+  } catch { return null; }
 }
 
 /** A temporary file name for atomic writes. */
