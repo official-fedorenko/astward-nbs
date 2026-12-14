@@ -124,7 +124,9 @@ app.router.get('/path/:id', handler, { private, roles, noindex, public, bodyLimi
 - `loginLimit: true` (or the name of the body field with the login, for example `'email'`): a login or registration route. After checking the password, the login handler must call `req.loginSucceeded()`: without it the attempt stays counted as a failure. The default body field is `login`.
 - `bodyLimit`: request body limit in bytes (file uploads).
 
-A module has access to the following in `app`: `router`, `db` (`db.sqlite`, `db.pg` if connected), `events`, `config`, `log`, `t(lang, key, params)`, `render(req, res, view, data)`, `getSession(req)`, `getUser(req)`, `createSession`, `destroySession`, `destroyUserSessions`, `hashPassword`, `verifyPassword`, `setUserLoader`, `addSitemapProvider`, `audit`, `onShutdown`, `setModuleEnabled`.
+A module has access to the following in `app`: `router`, `db` (`db.sqlite`, `db.pg` if connected), `events`, `config`, `log`, `t(lang, key, params)`, `render(req, res, view, data)`, `getSession(req)`, `getUser(req)`, `createSession`, `destroySession`, `destroyUserSessions`, `hashPassword`, `verifyPassword`, `setUserLoader`, `addSitemapProvider`, `audit`, `onShutdown`, `setModuleEnabled`, `provide`, `service`.
+
+Modules share providers through the service registry: `app.provide('files.storage', value)` in `register()` (the name starts with the module's name) and `app.service('files.storage')` in a module that lists `files` in `requires` (`{ optional: true }` returns `undefined` instead of throwing). A module that fails to load leaves no service behind.
 
 ## Security
 

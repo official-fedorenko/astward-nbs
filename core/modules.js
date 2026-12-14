@@ -4,6 +4,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { createServiceRegistry } from './services.js';
 import { satisfies, validateRange, parseVersion, coreRelease } from './semver.js';
 import { runMigrations } from './db/migrate.js';
 
@@ -176,12 +177,15 @@ export function sortByDependencies(names, requiresOf) {
   return { order, cyclic: [] };
 }
 
+const registries = new WeakMap(); // app -> service registry (hidden from modules, which only get their own view)
+
 /**
  * Loads modules. app: the core object (router, db, log, ...), coreVersion: the core version.
  * For each module: checks, migrations, register(app) with a temporary route list, and commit.
  * register() and commit() run in one try with a timeout: any error or hang skips the module.
  * The module gets an app whose router has no commit, and setUserLoader and onShutdown are deferred
- * and applied to the real app only after a successful load. Subscriptions to app.events cannot
+ * and applied to the real app only after a successful load; services given with provide() are
+ * pending in the same way (see core/services.js). Subscriptions to app.events cannot
  * be rolled back: a module must make them at the end of register(), when failures are no longer possible.
  * The result fills app.modules (the same object): { loaded: [names], skipped: [{name, reason}], manifests }.
  */
@@ -209,6 +213,9 @@ export async function loadModules(app, { dir, coreVersion, registerTimeout = REG
     skipped.push({ name, reason: 'circular dependency' });
     log.error(`Module "${name}" skipped: circular dependency (${cyclic.join(', ')})`);
   }
+
+  if (!registries.has(app)) registries.set(app, createServiceRegistry());
+  const registry = registries.get(app);
 
   const loaded = [];
   const skip = (name, reason) => {
@@ -243,6 +250,7 @@ export async function loadModules(app, { dir, coreVersion, registerTimeout = REG
 
       const entryPath = join(moduleDir, manifest.entry);
       const scoped = app.router.scoped(name);
+      const services = registry.scoped(name, manifest.requires);
       let settled = false; // register() completed successfully
       let abandoned = false; // loading failed or did not finish in time
       const deferred = [];
@@ -256,6 +264,8 @@ export async function loadModules(app, { dir, coreVersion, registerTimeout = REG
         moduleName: { value: name, enumerable: true },
         setUserLoader: { value: later(app.setUserLoader), enumerable: true },
         onShutdown: { value: later(app.onShutdown), enumerable: true },
+        provide: { value: services.provide, enumerable: true },
+        service: { value: services.service, enumerable: true },
       });
       let timer;
       try {
@@ -265,6 +275,7 @@ export async function loadModules(app, { dir, coreVersion, registerTimeout = REG
             if (typeof imported.default !== 'function') throw new Error(`${manifest.entry}: no export default function register(app)`);
             await imported.default(moduleApp);
             scoped.commit();
+            services.commit();
           })(),
           new Promise((_, reject) => {
             timer = setTimeout(() => reject(new Error(`register() did not finish within ${registerTimeout / 1000} s`)), registerTimeout);
@@ -275,6 +286,7 @@ export async function loadModules(app, { dir, coreVersion, registerTimeout = REG
       } catch (err) {
         abandoned = true;
         scoped.abandon();
+        services.abandon();
         throw err;
       } finally {
         clearTimeout(timer);
