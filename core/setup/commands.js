@@ -10,7 +10,7 @@ import { readLock, writeLock, parseSource } from './lock.js';
 import { git as realGit, npm as realNpm } from './git.js';
 import { backupSqlite } from './backup.js';
 import { installFromGithub as installThemeFromGithub, removeTheme, restoreFromLock as restoreThemes, listInstalled as listThemes, ThemeInstallError } from '../themes-install.js';
-import { installBundled, installFromGithub, removePack, restoreFromLock, listInstalled, listBundled, LangPackError } from '../langs.js';
+import { installBundled, installFromGithub, removePack, restoreFromLock, refreshBundled, listInstalled, listBundled, LangPackError } from '../langs.js';
 
 export const TEMPLATE_MODULES = new Set(['auth', 'admin']);
 const YES = new Set(['y', 'yes', 'д', 'да']);
@@ -249,6 +249,8 @@ export async function cmdInstall(ctx) {
   } catch (err) {
     throw new CommandError(`Language packs (langs.lock): ${err.message}`);
   }
+  // Shipped packs installed earlier follow packs/ (the same refresh the server does at start; a failure keeps the old copy).
+  await refreshBundled(config, { coreVersion: ctx.coreVersion, log: { info: out, error: out } });
   try {
     const themes = await restoreThemes(config, { coreVersion: ctx.coreVersion, deps: { git: depsOf(ctx).git } });
     if (themes.length) out(`Themes installed from themes.lock: ${themes.join(', ')}.`);

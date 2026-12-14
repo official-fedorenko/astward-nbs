@@ -13,6 +13,7 @@ import { requestRestart } from './core/supervisor.js';
 import { peekKind } from './core/pkg.js';
 import { applyCore } from './core/setup/core-update.js';
 import { confirmPending, CONFIRM_AFTER_MS } from './core/core-rollback.js';
+import { refreshBundled } from './core/langs.js';
 
 let config;
 try {
@@ -44,6 +45,7 @@ try {
   await loadModules(app, { dir: config.dirs.modules, coreVersion: version });
   if (!config.sessionSecret) log.warn('SESSION_SECRET is not set: a publicly known key is used, run node setup.js');
   if (!app.userLoader) log.warn('No user loader (the auth module is not connected): all private routes answer 401');
+  await refreshBundled(config, { coreVersion: coreRelease(version), log }).catch((err) => log.error('Language packs could not be refreshed', err)); // installed shipped packs follow packs/
   await app.initI18n(); // core and module dictionaries; a project dictionary error stops startup
   // The hub agent (core/agent.js): idle until a hub is connected and switched on (node setup.js hub connect, or /admin/hub).
   app.agent = createAgent({
