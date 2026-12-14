@@ -8,7 +8,7 @@ import { createPrivateKey, sign } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { main } from '../core/setup/index.js';
 import { readLock } from '../core/setup/lock.js';
-import { generateKeyPair, buildPackage, openPackage, sha256, readTrust, writeTrust, MAGIC, LIMITS } from '../core/pkg.js';
+import { generateKeyPair, buildPackage, buildCorePackage, openPackage, sha256, readTrust, writeTrust, MAGIC, LIMITS } from '../core/pkg.js';
 import { openSqlite } from '../core/db/sqlite.js';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -408,4 +408,45 @@ test('a license-only key signs no package; a key allowed for core as well still 
   assert.equal(await run(['pkg', 'trust', 'allow', 'hub', 'core', '--yes']), 0, text());
   lines.length = 0;
   assert.equal(await run(['pkg', 'install', file, '--yes']), 0, text());
+});
+
+test('pkg trust allow core on a license key shows the stronger warning; other keys get the general one', async () => {
+  assert.equal(await run(['pkg', 'trust', 'add', 'hub', KEYS.publicKey, '--yes']), 0, text());
+  assert.equal(await run(['pkg', 'trust', 'add', 'plain', OTHER.publicKey, '--yes']), 0, text());
+  lines.length = 0;
+  assert.equal(await run(['pkg', 'trust', 'allow', 'plain', 'core', '--yes']), 0, text());
+  assert.match(text(), /can replace the code of the whole server/);
+  assert.doesNotMatch(text(), /is a license key/);
+  assert.equal(await run(['pkg', 'trust', 'allow', 'hub', 'license', '--yes']), 0, text());
+  lines.length = 0;
+  assert.equal(await run(['pkg', 'trust', 'allow', 'hub', 'core', '--yes']), 0, text());
+  assert.match(text(), /"hub" is a license key\. Allowing it for core turns it into a key that can install code on this server \(core and module packages\)\. Never do this for a key kept on the hub\./);
+});
+
+test('pkg verify names the role problem: a core package from a key without core, a module package from a license key', async () => {
+  await trustAcme(); // no core role
+  const coreDir = writeTree(join(work, 'corepkg'), {
+    'package.json': JSON.stringify({ name: 'x', version: '0.2.0' }),
+    'start.js': '//', 'server.js': '//', 'setup.js': '//', 'config.js': '//', 'core/app.js': '//', 'core/pkg.js': '//',
+    'modules/auth/module.json': '{}', 'modules/admin/module.json': '{}',
+  });
+  const coreFile = join(work, 'core.nbspkg');
+  writeFileSync(coreFile, await buildCorePackage({ dir: coreDir, privateKey: KEYS.privateKey, signer: 'acme', created: CREATED }));
+  lines.length = 0;
+  assert.equal(await run(['pkg', 'verify', coreFile]), 1);
+  assert.match(text(), /the key "acme" is trusted for modules but not allowed to sign core updates/);
+
+  // a license-only key: refused for any package, with the license-key reason
+  assert.equal(await run(['pkg', 'trust', 'add', 'hub', OTHER.publicKey, '--yes']), 0, text());
+  assert.equal(await run(['pkg', 'trust', 'allow', 'hub', 'license', '--yes']), 0, text());
+  const modFile = join(work, 'by-hub.nbspkg');
+  writeFileSync(modFile, await build(src('mlic2', moduleFiles('1.0.0')), { privateKey: OTHER.privateKey, signer: 'hub' }));
+  lines.length = 0;
+  assert.equal(await run(['pkg', 'verify', modFile]), 1);
+  assert.match(text(), /"hub" is a license key: it signs licenses only, never packages/);
+  // and a core package from the license key too
+  writeFileSync(coreFile, await buildCorePackage({ dir: coreDir, privateKey: OTHER.privateKey, signer: 'hub', created: CREATED }));
+  lines.length = 0;
+  assert.equal(await run(['pkg', 'verify', coreFile]), 1);
+  assert.match(text(), /"hub" is a license key: it signs licenses only, never packages/);
 });

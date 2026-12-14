@@ -236,7 +236,14 @@ export async function cmdPkg(ctx, args) {
       return 0;
     }
     if (sub === 'verify' && a1 && !a2) {
-      const pkg = openPackage(await readPackageFile(a1), { trusted: peekManifest(await readPackageFile(a1))?.kind === 'core' ? await trustedFor(config.root, 'core') : await trustedForPackages(config.root) });
+      const buf = await readPackageFile(a1);
+      const peek = peekManifest(buf);
+      const isCore = peek?.kind === 'core';
+      let pkg;
+      try { pkg = openPackage(buf, { trusted: isCore ? await trustedFor(config.root, 'core') : await trustedForPackages(config.root) }); } catch (err) {
+        const why = peek?.signer ? await roleProblem(config.root, peek.signer, isCore ? 'core' : 'module') : null;
+        throw why ? new CommandError(`The package cannot be verified: ${why}`) : err;
+      }
       out(`OK: ${pkg.kind === 'core' ? 'core package' : pkg.name} ${pkg.version}, ${pkg.files.length} files, signed by "${pkg.signer}" (${pkg.created || 'no date'}).`);
       out(`SHA-256: ${pkg.sha256}`);
       return 0;
@@ -289,7 +296,9 @@ export async function cmdPkg(ctx, args) {
         if (!TRUST_ROLES.includes(args[3])) throw new CommandError(`The role is one of: ${TRUST_ROLES.join(', ')}`);
         const roles = await readTrustRoles(config.root);
         if (a1 === 'allow') {
-          out(args[3] === 'core'
+          out(args[3] === 'core' && roles.license.has(a2) && !roles.core.has(a2)
+            ? `"${a2}" is a license key. Allowing it for core turns it into a key that can install code on this server (core and module packages). Never do this for a key kept on the hub.`
+            : args[3] === 'core'
             ? 'A key allowed for "core" can replace the code of the whole server (with a backup and an automatic rollback). Allow only your own vendor key.'
             : 'A key allowed for "license" can issue licenses for every licensed module on this server. Unless it is also allowed for "core", it becomes a LICENSE KEY: it no longer signs any package (modules included), so it may live on the hub.');
           if (!(await confirm(ctx, `Allow "${a2}" to sign ${args[3] === 'core' ? 'core updates' : 'licenses'}?`))) { out('Cancelled.'); return 1; }
