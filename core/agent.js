@@ -28,6 +28,12 @@ const NAME_RE = /^[a-z][a-z0-9-]{0,63}$/;
 const VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 const CMD_ID_RE = /^[A-Za-z0-9_.:-]{1,100}$/;
 
+/** What the agent tells the hub when it refuses a command; the hub can import these instead of copying the texts. */
+export const AGENT_ERRORS = Object.freeze({
+  installsOff: 'hub-driven updates are switched off on this server',
+  coreInstallsOff: 'core updates from the hub are switched off on this server',
+});
+
 export class AgentError extends Error {
   constructor(message, { retryAfterSec } = {}) { super(message); this.name = 'AgentError'; this.retryAfterSec = retryAfterSec; }
 }
@@ -99,7 +105,8 @@ async function readCapped(res, max) {
 // --- the agent -----------------------------------------------------------------------------------------
 
 /**
- * root: project folder. getInfo(): { core, modules: [{name, version}], license: summary | null }.
+ * root: project folder. getInfo(): { core, coreSigner, modules: [{name, version, signer}], license: summary | null }
+ * (signer: the key id of a package-installed module or of the core package in effect, else null).
  * setLicense(text): installs a license file text (throws on a bad one). installPackage(buf): installs a package buffer, returns
  * { name, version, status }. requestRestart(): asks for a restart. fetchFn: replaced in tests.
  */
@@ -151,7 +158,7 @@ export function createAgent({ root, getInfo, setLicense, installPackage, request
     const buf = await readCapped(res, LIMITS.packageBytes);
     if (sha256(buf) !== pkg.sha256) throw new AgentError('the downloaded package does not match the announced SHA-256');
     // Replacing the core is a separate permission: auto-install alone lets the hub install modules only.
-    if (peekKind(buf) === 'core' && !state.autoInstallCore) throw new AgentError('core updates from the hub are switched off on this server');
+    if (peekKind(buf) === 'core' && !state.autoInstallCore) throw new AgentError(AGENT_ERRORS.coreInstallsOff);
     const result = await installPackage(buf); // checks the Ed25519 signature against trust.json, backs up the database, rolls back on failure
     return result;
   }
@@ -173,7 +180,7 @@ export function createAgent({ root, getInfo, setLicense, installPackage, request
       state.seq += 1;
       const body = {
         schema: 1, seq: state.seq, nonce: randomBytes(12).toString('base64url'), time: new Date(now()).toISOString(),
-        core: info.core, modules: info.modules, license: licenseForHub(info.license), results: state.results,
+        core: info.core, coreSigner: info.coreSigner ?? null, modules: (info.modules ?? []).map((m) => ({ name: m.name, version: m.version, signer: m.signer ?? null })), license: licenseForHub(info.license), results: state.results,
       };
       state.lastAt = now();
       const res = await request(state, origin + API + '/checkin', { method: 'POST', headers: headers(state), body: JSON.stringify(body) });
@@ -197,7 +204,7 @@ export function createAgent({ root, getInfo, setLicense, installPackage, request
         if (!cmd || !CMD_ID_RE.test(cmd.id ?? '') || state.done.includes(cmd.id)) continue; // at-least-once from the hub: skip what was done
         const result = { id: cmd.id, status: 'ok', error: null, at: new Date(now()).toISOString() };
         if (cmd.type !== 'install') { result.status = 'failed'; result.error = 'unsupported command'; }
-        else if (!state.autoInstall) { result.status = 'failed'; result.error = 'hub-driven updates are switched off on this server'; }
+        else if (!state.autoInstall) { result.status = 'failed'; result.error = AGENT_ERRORS.installsOff; }
         else {
           try { await runInstall(state, cmd, origin, state.available); installed += 1; } catch (err) { result.status = 'failed'; result.error = String(err.message).slice(0, 300); log?.warn(`Hub command ${cmd.id} failed: ${err.message}`); }
         }

@@ -4,7 +4,7 @@
 // data/core-update/<id>/guard.mjs and start.js falls back to it when the new core cannot even be loaded (systemd, no supervisor).
 //
 // data/core-update/pending.json: { id, state: 'applying' | 'applied', from, to, at, attempts, files: [{ path, existed }],
-//   removed: [path], dbBackup, migrationsBefore, previousList }; the old copies of every touched file are in data/core-update/<id>/old/.
+//   removed: [path], dbBackup, migrationsBefore, previousList, previousSigner }; the old copies of every touched file are in data/core-update/<id>/old/.
 //   applying: the files are being swapped (a crash here is rolled back at the next start);
 //   applied:  the new files are in place and the server has to prove itself: after CONFIRM_AFTER_MS of running it calls
 //             confirmPending(); a crash before that (or MAX_ATTEMPTS starts without a confirmation) rolls everything back.
@@ -24,6 +24,18 @@ const dirOf = (root) => join(root, 'data', 'core-update');
 export const pendingFile = (root) => join(dirOf(root), 'pending.json');
 export const lastFile = (root) => join(dirOf(root), 'last.json');
 export const coreFilesFile = (root) => join(root, 'data', 'core-files.json');
+/**
+ * The signer of the core package in effect: data/core-files.json holds { version, signer, files } of the last applied core package.
+ * null when the core was never updated by a package (no file), the record is unreadable, or it belongs to another version than
+ * package.json (a hand-made change). Never throws.
+ */
+export async function readCoreSigner(root) {
+  try {
+    const rec = JSON.parse(await readFile(coreFilesFile(root), 'utf8'));
+    const version = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).version;
+    return typeof rec.signer === 'string' && rec.version === version ? rec.signer : null;
+  } catch { return null; }
+}
 export const oldDir = (root, id) => join(dirOf(root), id, 'old');
 
 async function writeJson(file, data) {
@@ -95,7 +107,9 @@ export async function rollbackPending(root, { reason = 'rollback', log } = {}) {
   for (const path of p.removed ?? []) if (safe(path)) await putFile(join(src, ...path.split('/')), at(root, path));
   let restoredDb = false;
   try { restoredDb = await restoreDatabase(root, p, (m) => log?.warn?.(`Core update rollback: ${m}`)); } catch (e) { log?.error?.(`Core update rollback: the database could not be restored (${e.message}); the backup is ${p.dbBackup}`); }
-  if (Array.isArray(p.previousList)) await writeJson(coreFilesFile(root), { version: p.from, files: p.previousList });
+  // The record goes back to what it was: the previous package's list and signer, or no record at all (the core never came from a package).
+  if (Array.isArray(p.previousList)) await writeJson(coreFilesFile(root), { version: p.from, signer: typeof p.previousSigner === 'string' ? p.previousSigner : null, files: p.previousList });
+  else await rm(coreFilesFile(root), { force: true });
   await writeLast(root, { state: 'rolled-back', from: p.from, to: p.to, at: new Date().toISOString(), reason, restoredDb });
   await rm(pendingFile(root), { force: true });
   log?.warn?.(`Core update ${p.to} rolled back to ${p.from} (${reason})`);
