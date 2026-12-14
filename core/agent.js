@@ -10,7 +10,7 @@
 import { readFile, writeFile, rename, rm, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { LIMITS, sha256 } from './pkg.js';
+import { LIMITS, sha256, peekKind } from './pkg.js';
 
 export const AGENT_FILE = 'agent.json';
 const API = '/api/agent/v1';
@@ -43,12 +43,22 @@ export function normalizeHubUrl(text) {
   return u.origin;
 }
 
+/** A new hub or token starts clean: counters, unsent results and remembered command ids belong to the old hub; nothing installs by itself. */
+export function connectState(old, hubUrl, token) {
+  const same = old.hubUrl === hubUrl && old.token === token;
+  return {
+    ...old, hubUrl, token, enabled: true, lastError: '',
+    ...(same ? {} : { seq: 0, results: [], done: [], available: [], autoInstall: false, autoInstallCore: false, autoRestart: false, lastAt: 0, lastOkAt: 0 }),
+  };
+}
+export const disconnectedState = (old) => ({ ...connectState(old, '', ''), enabled: false });
+
 export function checkToken(token) {
   if (typeof token !== 'string' || !TOKEN_RE.test(token)) throw new AgentError('The token must be 32..256 characters: letters, digits, hyphen, underscore');
   return token;
 }
 
-const empty = () => ({ hubUrl: '', token: '', enabled: false, autoInstall: false, autoRestart: false, seq: 0, results: [], done: [], available: [], lastAt: 0, lastOkAt: 0, lastError: '' });
+const empty = () => ({ hubUrl: '', token: '', enabled: false, autoInstall: false, autoInstallCore: false, autoRestart: false, seq: 0, results: [], done: [], available: [], lastAt: 0, lastOkAt: 0, lastError: '' });
 
 // --- state file ----------------------------------------------------------------------------------------
 
@@ -140,6 +150,8 @@ export function createAgent({ root, getInfo, setLicense, installPackage, request
     const res = await request(state, pkg.url, { headers: headers(state), timeoutMs: 120_000 });
     const buf = await readCapped(res, LIMITS.packageBytes);
     if (sha256(buf) !== pkg.sha256) throw new AgentError('the downloaded package does not match the announced SHA-256');
+    // Replacing the core is a separate permission: auto-install alone lets the hub install modules only.
+    if (peekKind(buf) === 'core' && !state.autoInstallCore) throw new AgentError('core updates from the hub are switched off on this server');
     const result = await installPackage(buf); // checks the Ed25519 signature against trust.json, backs up the database, rolls back on failure
     return result;
   }

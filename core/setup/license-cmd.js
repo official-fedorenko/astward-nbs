@@ -1,7 +1,7 @@
 // node setup.js license show | install <file> | sign <payload.json> --key <private key> --signer <id> [--out <file>]
 import { readFile, writeFile, stat } from 'node:fs/promises';
 import { resolve, basename } from 'node:path';
-import { readTrust } from '../pkg.js';
+import { trustedFor } from '../pkg.js';
 import { createLicenseManager, signLicense, openLicense, MAX_LICENSE_BYTES, GRACE_DAYS, WARN_DAYS } from '../license.js';
 import { CommandError } from './commands.js';
 
@@ -25,7 +25,7 @@ async function readText(path, max) {
 export async function cmdLicense(ctx, args) {
   const { out, config, flags } = ctx;
   const [sub, a1] = args;
-  const manager = createLicenseManager({ root: config.root, readTrust: () => readTrust(config.root) });
+  const manager = createLicenseManager({ root: config.root, readTrust: () => trustedFor(config.root, 'license') });
   try {
     if (sub === 'show' && !a1) {
       await manager.load();

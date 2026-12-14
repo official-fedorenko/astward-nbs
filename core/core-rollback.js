@@ -1,6 +1,7 @@
 // State of a core update and the way back. Imported by the built-in supervisor (core/supervisor.js) and the start guard
 // (start.js) BEFORE the update is applied, so the parent process still runs the OLD copy of this code when the new files are
-// broken: that is what makes an automatic rollback possible. Keep it small: node built-ins and core/pkg.js path rules only.
+// broken: that is what makes an automatic rollback possible. It imports node built-ins ONLY: a copy of this file is kept in
+// data/core-update/<id>/guard.mjs and start.js falls back to it when the new core cannot even be loaded (systemd, no supervisor).
 //
 // data/core-update/pending.json: { id, state: 'applying' | 'applied', from, to, at, attempts, files: [{ path, existed }],
 //   removed: [path], dbBackup, migrationsBefore, previousList }; the old copies of every touched file are in data/core-update/<id>/old/.
@@ -8,8 +9,14 @@
 //   applied:  the new files are in place and the server has to prove itself: after CONFIRM_AFTER_MS of running it calls
 //             confirmPending(); a crash before that (or MAX_ATTEMPTS starts without a confirmation) rolls everything back.
 import { readFile, writeFile, rename, rm, mkdir, copyFile, readdir } from 'node:fs/promises';
-import { join, dirname } from 'node:path';
-import { isCorePath } from './pkg.js';
+import { join, dirname, resolve } from 'node:path';
+
+// The paths a core package may contain (core/pkg.js uses these too). Kept here so that this file stands alone.
+export const CORE_FILES = Object.freeze(['package.json', 'start.js', 'server.js', 'setup.js', 'config.js']);
+export const CORE_DIRS = Object.freeze(['core', 'i18n', 'packs', 'public', 'views', 'deploy', 'docs', 'themes/default', 'modules/auth', 'modules/admin']);
+export const PROJECT_OWNED = Object.freeze(['views/', 'public/']);
+export const isCorePath = (path) => CORE_FILES.includes(path) || CORE_DIRS.some((d) => path.startsWith(`${d}/`));
+export const isProjectOwned = (path) => PROJECT_OWNED.some((d) => path.startsWith(d));
 
 export const CONFIRM_AFTER_MS = 30_000;
 export const MAX_ATTEMPTS = 3; // starts without a confirmation that are tolerated; the next one rolls back
@@ -59,6 +66,8 @@ export async function countMigrations(file) {
 
 async function restoreDatabase(root, pending, note) {
   if (!pending.dbBackup || pending.migrationsBefore == null) return false;
+  const backupDir = join(root, 'data', 'backup');
+  if (dirname(resolve(pending.dbBackup)) !== resolve(backupDir)) throw new Error('the database backup named in pending.json is not in data/backup'); // never copy an arbitrary file over the database
   const dbFile = join(root, 'data', 'db.sqlite');
   const now = await countMigrations(dbFile);
   if (now === null || now <= pending.migrationsBefore) return false; // the schema did not change: the data written since is kept

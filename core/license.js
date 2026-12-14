@@ -35,9 +35,10 @@ export class LicenseError extends Error {
 const fail = (message) => { throw new LicenseError(message); };
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-function parseDate(value, what) {
+function parseDate(value, what, { endOfDay = false } = {}) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2}))?$/.test(value)) fail(`${what}: an ISO date (2027-01-31 or 2027-01-31T00:00:00Z) was expected`);
-  const t = Date.parse(value.length === 10 ? `${value}T00:00:00Z` : value);
+  // A date without a time: the start of that day for "issued", the END of that day (UTC) for "expires", so the last day is paid for.
+  const t = Date.parse(value.length === 10 ? `${value}T${endOfDay ? '23:59:59.999' : '00:00:00'}Z` : value);
   if (Number.isNaN(t)) fail(`${what}: not a valid date`);
   return t;
 }
@@ -57,7 +58,7 @@ export function validatePayload(raw) {
     if (!MODULE_RE.test(name)) fail(`modules: bad module name "${name.slice(0, 40)}"`);
     const entry = raw.modules[name];
     if (!isObject(entry) || Object.keys(entry).some((k) => k !== 'expires')) fail(`modules.${name}: an object { "expires": date or null }`);
-    modules.set(name, entry.expires === null ? null : parseDate(entry.expires, `modules.${name}.expires`));
+    modules.set(name, entry.expires === null ? null : parseDate(entry.expires, `modules.${name}.expires`, { endOfDay: true }));
   }
   return { id: raw.id, customer: raw.customer.trim(), issued, modules };
 }
@@ -67,7 +68,9 @@ export function signLicense({ privateKey, signer, payload }) {
   if (!SIGNER_RE.test(signer ?? '')) fail('signer: a key id of lowercase letters, digits, dot, hyphen and underscore');
   validatePayload(payload); // never sign what the client would refuse
   const bytes = Buffer.from(JSON.stringify(payload), 'utf8');
-  const signature = sign(null, Buffer.concat([SIGN_PREFIX, bytes]), createPrivateKey(privateKey));
+  let key;
+  try { key = createPrivateKey(privateKey); } catch (err) { fail(`the private key cannot be read (${err.message})`); }
+  const signature = sign(null, Buffer.concat([SIGN_PREFIX, bytes]), key);
   return JSON.stringify({ format: 1, signer, payload: bytes.toString('base64url'), signature: signature.toString('base64url') }, null, 2) + '\n';
 }
 
@@ -81,7 +84,7 @@ export function openLicense(text, { trusted }) {
   if (typeof signer !== 'string' || !SIGNER_RE.test(signer)) fail('the license has no valid signer');
   if (typeof payload !== 'string' || typeof signature !== 'string' || !/^[A-Za-z0-9_-]+$/.test(payload) || !/^[A-Za-z0-9_-]{86}$/.test(signature)) fail('the license payload or signature is malformed');
   const keyText = trusted.get(signer);
-  if (!keyText) fail(`the license is signed by "${signer}", which is not in trust.json`);
+  if (!keyText) fail(`the license is signed by "${signer}", which is not allowed to sign licenses here (trust.json: add the key with "pkg trust add", then "pkg trust allow ${signer} license")`);
   const bytes = Buffer.from(payload, 'base64url');
   const sig = Buffer.from(signature, 'base64url');
   if (!verify(null, Buffer.concat([SIGN_PREFIX, bytes]), publicKeyFromString(keyText), sig)) fail('the license signature is wrong');
@@ -150,7 +153,9 @@ export function createLicenseManager({ root, readTrust, isLicensed = () => false
   // The file can be replaced from outside (the CLI, a copy by hand): a running server notices within a minute.
   let watchTimer = null;
   let seen = null; // mtime of the file as last loaded
-  const mtime = async () => { try { return (await stat(file)).mtimeMs; } catch { return null; } };
+  // trust.json counts too: a license that was ignored because its key was not trusted yet starts to work once the key is added.
+  const stamp = async (f) => { try { return (await stat(f)).mtimeMs; } catch { return null; } };
+  const mtime = async () => `${await stamp(file)}|${await stamp(join(root, 'trust.json'))}`;
   function watch(intervalMs = 60_000) {
     if (watchTimer) return;
     watchTimer = setInterval(async () => {

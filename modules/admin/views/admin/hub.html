@@ -24,6 +24,11 @@
 <form method="post" action="/admin/hub/auto-install">
 {{#if autoInstall}}<input type="hidden" name="on" value="0"><button type="submit">{{t 'admin.hub.switch_off'}}</button>{{else}}<input type="hidden" name="on" value="1"><button type="submit">{{t 'admin.hub.allow_install'}}</button>{{/if}}
 </form>
+<h3>{{t 'admin.hub.auto_install_core'}}: {{#if autoInstallCore}}{{t 'admin.hub.on'}}{{else}}{{t 'admin.hub.off'}}{{/if}}</h3>
+<p>{{t 'admin.hub.auto_install_core_hint'}}</p>
+<form method="post" action="/admin/hub/auto-install-core">
+{{#if autoInstallCore}}<input type="hidden" name="on" value="0"><button type="submit">{{t 'admin.hub.switch_off'}}</button>{{else}}<input type="hidden" name="on" value="1"><button type="submit">{{t 'admin.hub.allow_install'}}</button>{{/if}}
+</form>
 <h3>{{t 'admin.hub.auto_restart'}}: {{#if autoRestart}}{{t 'admin.hub.on'}}{{else}}{{t 'admin.hub.off'}}{{/if}}</h3>
 {{#unless canRestart}}<p>{{t 'admin.hub.no_supervisor'}}</p>{{/unless}}
 <form method="post" action="/admin/hub/auto-restart">

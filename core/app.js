@@ -22,7 +22,7 @@ import { clientIp, cookieIsSecure, addVary } from './request.js';
 import { cookieValue, isApiPath } from './lang.js';
 import { setModuleEnabled } from './modules.js';
 import { createLicenseManager } from './license.js';
-import { readTrust } from './pkg.js';
+import { trustedFor } from './pkg.js';
 
 const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -60,7 +60,7 @@ export function createApp({ config, log, db, passwordOptions, loginLimitOptions 
   const sessions = db ? createSessions({ db, config }) : null;
   const license = createLicenseManager({
     root: config.root,
-    readTrust: () => readTrust(config.root),
+    readTrust: () => trustedFor(config.root, 'license'), // only keys allowed to issue licenses
     isLicensed: (name) => app.modules.manifests.get(name)?.license === true,
     log,
   });

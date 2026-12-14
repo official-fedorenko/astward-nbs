@@ -159,3 +159,32 @@ test('429 with Retry-After: the next check-in waits that long, a manual one too'
   await agent.checkin();
   assert.equal(calls.length, 2);
 });
+
+test('a core package from the hub needs the separate core permission', async () => {
+  await saveState(root, { ...(await loadState(root)), autoInstall: true });
+  const core = Buffer.concat([Buffer.from('NBSPKG1\n', 'latin1'), Buffer.alloc(4), Buffer.from('{}')]);
+  const manifest = Buffer.from(JSON.stringify({ kind: 'core', signer: 'vendor' }));
+  core.writeUInt32BE(manifest.length, 8);
+  const buf = Buffer.concat([core.subarray(0, 12), manifest]);
+  const info = { name: 'core', version: '0.2.0', sha256: sha256(buf), url: `${HUB}/api/agent/v1/packages/core/0.2.0` };
+  const cmd = { id: 'core1', type: 'install', package: { name: 'core', version: '0.2.0' } };
+  const a = setup({ answer: { schema: 1, ack: [], packages: [info], commands: [cmd] }, onPackage: () => new Response(buf) });
+  await a.agent.checkin();
+  assert.equal(a.installs.length, 0);
+  assert.match((await loadState(root)).results[0].error, /core updates from the hub are switched off/);
+  await saveState(root, { ...(await loadState(root)), autoInstallCore: true, done: [] });
+  const b = setup({ answer: { schema: 1, ack: [], packages: [info], commands: [{ ...cmd, id: 'core2' }] }, onPackage: () => new Response(buf) });
+  await b.agent.checkin();
+  assert.equal(b.installs.length, 1);
+});
+
+test('connecting another hub or token resets the counters, results, command ids and permissions', async () => {
+  const { connectState, disconnectedState } = await import('../core/agent.js');
+  const old = { ...(await loadState(root)), seq: 9, results: [{ id: 'r' }], done: ['c1'], autoInstall: true, autoInstallCore: true, autoRestart: true };
+  const same = connectState(old, HUB, TOKEN);
+  assert.deepEqual([same.seq, same.done, same.autoInstall], [9, ['c1'], true], 'the same hub and token keep their state');
+  const other = connectState(old, 'https://other.example.com', TOKEN);
+  assert.deepEqual([other.seq, other.results, other.done, other.autoInstall, other.autoInstallCore, other.autoRestart], [0, [], [], false, false, false]);
+  const gone = disconnectedState(old);
+  assert.deepEqual([gone.hubUrl, gone.token, gone.enabled, gone.seq, gone.done], ['', '', false, 0, []]);
+});

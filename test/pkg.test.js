@@ -8,7 +8,7 @@ import { createPrivateKey, sign } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { main } from '../core/setup/index.js';
 import { readLock } from '../core/setup/lock.js';
-import { generateKeyPair, buildPackage, openPackage, sha256, readTrust, MAGIC, LIMITS } from '../core/pkg.js';
+import { generateKeyPair, buildPackage, openPackage, sha256, readTrust, writeTrust, MAGIC, LIMITS } from '../core/pkg.js';
 import { openSqlite } from '../core/db/sqlite.js';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -367,4 +367,26 @@ test('update does not touch a package module and says how to update it', async (
   lines.length = 0;
   assert.equal(await run(['update']), 0, text());
   assert.match(text(), /installed from a package/);
+});
+
+test('upgrade: a package signed by another trusted key is refused unless forced', async () => {
+  await trustAcme();
+  assert.equal(await run(['pkg', 'trust', 'add', 'other', OTHER.publicKey, '--yes']), 0, text());
+  assert.equal(await run(['pkg', 'install', await makePkg('1.0.0'), '--yes']), 0, text());
+  const buf = await build(src('mother', moduleFiles('2.0.0')), { privateKey: OTHER.privateKey, signer: 'other' });
+  const file = join(work, 'other.nbspkg');
+  writeFileSync(file, buf);
+  lines.length = 0;
+  assert.equal(await run(['pkg', 'install', file, '--yes']), 1);
+  assert.match(text(), /signed by "acme", this package by "other"/);
+  assert.equal((await readLock(root)).modules.reports.version, '1.0.0');
+  lines.length = 0;
+  assert.equal(await run(['pkg', 'install', file, '--yes', '--force']), 0, text());
+  assert.equal((await readLock(root)).modules.reports.signer, 'other');
+});
+
+test('writeTrust refuses to rewrite a broken trust.json instead of dropping its roles', async () => {
+  writeFileSync(join(root, 'trust.json'), '{ broken');
+  await assert.rejects(writeTrust(root, new Map([['acme', KEYS.publicKey]])), /invalid JSON/);
+  assert.equal(readFileSync(join(root, 'trust.json'), 'utf8'), '{ broken');
 });

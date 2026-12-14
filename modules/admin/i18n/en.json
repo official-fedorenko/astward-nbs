@@ -137,8 +137,8 @@
   "admin.license.do_install": "Install",
   "admin.msg.license_installed": "The license is installed.",
   "admin.msg.license_failed": "The license cannot be installed.",
-  "admin.nav.hub": "Hub",
-  "admin.hub.title": "Hub",
+  "admin.nav.hub": "Hub connection",
+  "admin.hub.title": "Hub connection",
   "admin.hub.intro": "Connect this server to a hub: it reports versions and the license and can offer updates. The server only calls the hub; the hub never connects here. Nothing is installed by itself unless you allow it below, and only packages signed with a key listed in trust.json can be installed.",
   "admin.hub.hub": "Hub",
   "admin.hub.token": "Token",
@@ -172,5 +172,7 @@
   "admin.updates.core_pending": "Core update {change}: on probation. If the new version does not run for 30 seconds after the restart, the previous one is put back by itself.",
   "admin.updates.core_confirmed": "Last core update: {from} → {to}, confirmed ({at} UTC).",
   "admin.updates.core_rolled_back": "Last core update {from} → {to} was rolled back ({at} UTC): {reason}.",
-  "admin.updates.core_warning": "This replaces the code of the core and of the auth and admin modules (not your data, settings, other modules or project files). A database backup is made first. After the restart the new version has to run for 30 seconds; if it fails, the previous version is put back by itself."
+  "admin.updates.core_warning": "This replaces the code of the core and of the auth and admin modules (not your data, settings, other modules or project files). A database backup is made first. After the restart the new version has to run for 30 seconds; if it fails, the previous version is put back by itself.",
+  "admin.hub.auto_install_core": "Let the hub update the core",
+  "admin.hub.auto_install_core_hint": "A separate permission: with it the hub can replace the code of the whole server with a core package signed by a key allowed for \"core\" in trust.json (a backup first, an automatic rollback if the new version does not stay up). Needs \"Let the hub install updates\" too."
 }

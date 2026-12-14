@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { loadConfig } from '../config.js';
 import { openSqlite } from '../core/db/sqlite.js';
 import { runMigrations } from '../core/db/migrate.js';
@@ -35,12 +36,13 @@ beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'nbs-core-'));
   src = mkdtempSync(join(tmpdir(), 'nbs-core-src-'));
   tree(root, '0.1.0');
+  put(root, 'core/core-rollback.js', readFileSync(join(import.meta.dirname, '..', 'core', 'core-rollback.js'), 'utf8')); // the real guard: its copy must work alone
   // the project's own changes that an update must keep
   put(root, 'package.json', JSON.stringify({ name: 'my-shop', version: '0.1.0', type: 'module', dependencies: { pg: '^8.0.0' }, scripts: { start: 'node start.js', seed: 'node seed.js' } }));
   put(root, 'views/layouts/base.html', '<!-- my own layout -->');
   put(root, 'modules/shop/module.json', JSON.stringify({ name: 'shop', version: '1.0.0', core: '>=0.1.0 <1.0.0' }));
   put(root, 'modules/shop/index.js', 'export default async function register() {}');
-  put(root, 'trust.json', JSON.stringify({ keys: { vendor: keys.publicKey } }));
+  put(root, 'trust.json', JSON.stringify({ keys: { vendor: keys.publicKey }, roles: { core: ['vendor'] } }));
   put(root, '.env', 'SECRET=1');
   writeFileSync(join(root, 'data-marker'), 'x');
   mkdirSync(join(root, 'data'), { recursive: true });
@@ -190,4 +192,56 @@ test('core command: status, install and rollback', async () => {
   assert.equal(await cmdCore(c, ['rollback']), 0);
   assert.match(lines.join('\n'), /rolled back to 0\.1\.0/);
   db.sqlite = openSqlite(join(root, 'data', 'db.sqlite'));
+});
+
+test('a core whose startup files do not parse is refused before anything changes', async () => {
+  put(src, 'start.js', 'const x = ;');
+  await assert.rejects(applyCore(ctx, await build()), /start.js does not parse/);
+  assert.equal(read(root, 'core/app.js'), '// app 0.1.0');
+  assert.equal(await readPending(root), null);
+});
+
+test('the copy of the old guard kept by the update rolls back on its own, without the rest of the core', async () => {
+  await applyCore(ctx, await build());
+  const p = await readPending(root);
+  const guardFile = join(root, 'data', 'core-update', p.id, 'guard.mjs');
+  assert.ok(existsSync(guardFile));
+  put(root, 'core/core-rollback.js', 'this is not javascript'); // the new guard is broken
+  put(root, 'core/pkg.js', 'neither is this');
+  await db.sqlite.close();
+  const { rollbackPending: kept } = await import(pathToFileURL(guardFile).href);
+  const r = await kept(root, { reason: 'test' });
+  assert.equal(r.to, '0.2.0');
+  assert.equal(read(root, 'core/app.js'), '// app 0.1.0');
+  db.sqlite = openSqlite(join(root, 'data', 'db.sqlite'));
+});
+
+test('package.json: only start, dev and test scripts come from the package', async () => {
+  const pj = JSON.parse(readFileSync(join(src, 'package.json'), 'utf8'));
+  pj.scripts = { start: 'node start.js', test: 'node test/run.js', postinstall: 'curl evil', prepare: 'x' };
+  put(src, 'package.json', JSON.stringify(pj));
+  await applyCore(ctx, await build());
+  const merged = JSON.parse(read(root, 'package.json'));
+  assert.equal(merged.scripts.postinstall, undefined);
+  assert.equal(merged.scripts.prepare, undefined);
+  assert.equal(merged.scripts.test, 'node test/run.js');
+  assert.equal(merged.scripts.seed, 'node seed.js');
+});
+
+test('a rollback never copies a file from outside data/backup over the database', async () => {
+  await applyCore(ctx, await build());
+  await db.sqlite.run("INSERT INTO schema_migrations (module, version, name, applied_at) VALUES ('core', 998, 'x', 1)");
+  await db.sqlite.close();
+  const p = await readPending(root);
+  p.dbBackup = join(root, '.env');
+  writeFileSync(join(root, 'data', 'core-update', 'pending.json'), JSON.stringify(p));
+  const r = await rollbackPending(root);
+  assert.equal(r.restoredDb, false);
+  db.sqlite = openSqlite(join(root, 'data', 'db.sqlite'));
+  assert.ok(await db.sqlite.get('SELECT 1 FROM schema_migrations WHERE version = 998'), 'the database was left alone');
+});
+
+test('only a key allowed for "core" can sign a core update', async () => {
+  put(root, 'trust.json', JSON.stringify({ keys: { vendor: keys.publicKey } }));
+  await assert.rejects(previewCore(ctx, await build()), /not allowed to sign core updates/);
 });

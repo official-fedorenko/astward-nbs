@@ -66,6 +66,7 @@ export async function checkTree(dir) {
 
 async function finish(dir, sha) {
   await rm(join(dir, '.git'), { recursive: true, force: true, maxRetries: 3 }); // there must be no nested repository
+  await rm(join(dir, '.npmrc'), { force: true }); // npm would read it on install (another registry, tokens, scripts settings)
   await checkTree(dir);
   return sha;
 }

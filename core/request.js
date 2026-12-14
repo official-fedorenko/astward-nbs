@@ -23,11 +23,12 @@ export function clientIp(req, config) {
 /** Whether the request came over HTTPS: COOKIE_SECURE wins, then X-Forwarded-Proto (only with TRUST_PROXY), then the socket. */
 /**
  * Whether cookies get the Secure flag. Besides isSecure(): in production behind a TLS-terminating proxy that is
- * not trusted (TRUST_PROXY=0) the socket is plain HTTP, yet SITE_URL says https, so cookies must still be Secure.
+ * not trusted, or trusted but not sending X-Forwarded-Proto, the request looks like plain HTTP, yet SITE_URL says https, so
+ * cookies must still be Secure (COOKIE_SECURE=0 turns this off).
  */
 export function cookieIsSecure(req, config) {
   if (isSecure(req, config)) return true;
-  return config.cookieSecure === null && config.trustProxy === 0 && Boolean(config.isProd) && /^https:\/\//i.test(config.siteUrl ?? '');
+  return config.cookieSecure === null && Boolean(config.isProd) && /^https:\/\//i.test(config.siteUrl ?? '');
 }
 
 /** Adds a field to Vary without dropping the ones a handler set before. */

@@ -9,9 +9,12 @@
 //      is rolled back by the supervisor / the start guard (core/core-rollback.js), with the database when its schema changed.
 // Project layers (views/, public/) are only filled in when a file is missing; data, .env, trust.json, locks, other modules,
 // installed themes and the project's files are never in a core package, so they cannot be overwritten by one.
-import { mkdir, writeFile, readFile, rm, copyFile, stat } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, rm, copyFile, stat, mkdtemp } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
-import { openPackage, buildCorePackage, readTrust, PackageError, isProjectOwned, isCorePath, sha256 } from '../pkg.js';
+import { openPackage, buildCorePackage, trustedFor, roleProblem, peekManifest, PackageError, isProjectOwned, isCorePath, sha256 } from '../pkg.js';
 import { readManifests } from '../modules.js';
 import { compareVersions, satisfies } from '../semver.js';
 import { backupSqlite } from './backup.js';
@@ -27,6 +30,29 @@ export async function currentCoreVersion(root) {
 const at = (root, path) => join(root, ...path.split('/'));
 const exists = (file) => stat(file).then(() => true, () => false);
 const asCommandError = (err) => (err instanceof PackageError ? new CommandError(err.message) : err);
+// The files that run before a broken update could be rolled back: start.js runs the guard, core-rollback.js is the guard.
+// They are syntax-checked with the real Node before anything is replaced; a typo in them would leave a server that cannot start.
+const STARTUP_FILES = ['start.js', 'core/core-rollback.js', 'core/preflight.js', 'core/supervisor.js'];
+async function checkStartupSyntax(pkg) {
+  const dir = await mkdtemp(join(tmpdir(), 'nbs-core-check-'));
+  try {
+    await writeFile(join(dir, 'package.json'), '{"type":"module"}');
+    for (const path of STARTUP_FILES) {
+      const f = pkg.files.find((x) => x.path === path);
+      if (!f) continue;
+      const file = join(dir, ...path.split('/'));
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, f.data);
+      try { await promisify(execFile)(process.execPath, ['--check', file], { timeout: 30_000 }); } catch (err) {
+        const line = String(err.stderr || err.message).split(/\r?\n/).find((l) => /Error/.test(l)) ?? 'syntax error';
+        throw new CommandError(`The core package is broken: ${path} does not parse (${line})`);
+      }
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 const newId = (now = new Date()) => `${now.toISOString().slice(0, 19).replace(/[-:]/g, '')}Z`;
 
 async function readCoreFiles(root) {
@@ -37,7 +63,12 @@ async function readCoreFiles(root) {
 export async function previewCore(ctx, buf, { force = false } = {}) {
   const { config } = ctx;
   let pkg;
-  try { pkg = openPackage(buf, { trusted: await readTrust(config.root) }); } catch (err) { throw asCommandError(err); }
+  if (peekManifest(buf)?.kind === 'module') throw new CommandError('This is a module package, not a core package');
+  try { pkg = openPackage(buf, { trusted: await trustedFor(config.root, 'core') }); } catch (err) {
+    const signer = peekManifest(buf)?.signer;
+    const why = signer ? await roleProblem(config.root, signer, 'core') : null;
+    throw why ? new CommandError(`The core package cannot be installed: ${why}`) : asCommandError(err);
+  }
   if (pkg.kind !== 'core') throw new CommandError('This is a module package, not a core package');
   const current = await currentCoreVersion(config.root);
   const problems = [];
@@ -73,6 +104,8 @@ export async function applyCore(ctx, buf, { force = false } = {}) {
   if (action === 'same') return { version: pkg.version, previous: current, backup: null, id: null, status: 'same' };
   if (problems.length) throw new CommandError(`The core ${pkg.version} cannot be installed:\n- ${problems.join('\n- ')}`);
 
+  await checkStartupSyntax(pkg);
+
   let backup = null;
   if (ctx.db?.sqlite) {
     try { backup = (await backupSqlite({ db: ctx.db, config })).file; } catch (err) { throw new CommandError(`The database could not be backed up, nothing was changed: ${err.message}`); }
@@ -85,6 +118,8 @@ export async function applyCore(ctx, buf, { force = false } = {}) {
   const id = newId();
   const old = oldDir(root, id);
   await mkdir(old, { recursive: true });
+  // The rollback code of the CURRENT core, kept outside the core paths: start.js uses it if the new core-rollback.js cannot load.
+  if (await exists(join(root, 'core', 'core-rollback.js'))) await copyFile(join(root, 'core', 'core-rollback.js'), join(dirname(old), 'guard.mjs'));
 
   // What changes: every file of the package (project layers only when missing), and files of the previous core that the new one dropped.
   const touched = [];
@@ -140,7 +175,8 @@ function mergePackageJson(currentText, next) {
   try { cur = JSON.parse(currentText); } catch { cur = {}; }
   const merged = { ...cur, version: next.version };
   if (next.engines) merged.engines = next.engines;
-  if (next.scripts) merged.scripts = { ...cur.scripts, ...next.scripts };
+  // Only the scripts the core owns: a package must not add npm lifecycle scripts (postinstall, prepare...) to the project.
+  for (const name of ['start', 'dev', 'test']) if (typeof next.scripts?.[name] === 'string') merged.scripts = { ...merged.scripts, [name]: next.scripts[name] };
   return JSON.stringify(merged, null, 2) + '\n';
 }
 

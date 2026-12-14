@@ -4,7 +4,7 @@
 import { mkdir, writeFile, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import { join, dirname, resolve, basename } from 'node:path';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
-import { openPackage, buildPackage, buildCorePackage, generateKeyPair, readTrust, writeTrust, publicKeyFromString, PackageError, TRUST_FILE, LIMITS, tmpSuffix } from '../pkg.js';
+import { openPackage, buildPackage, buildCorePackage, generateKeyPair, readTrust, readTrustRoles, writeTrust, TRUST_ROLES, publicKeyFromString, PackageError, TRUST_FILE, LIMITS, tmpSuffix } from '../pkg.js';
 import { ManifestError } from '../modules.js';
 import { readLock, writeLock } from './lock.js';
 import { exists, removeTree } from '../fsutil.js';
@@ -51,6 +51,8 @@ export async function previewPackage(ctx, buf, { force = false, restore = false 
     const cmp = compareVersions(pkg.version, entry.version);
     if (cmp === 0 && entry.sha256 === pkg.sha256) action = 'same';
     else if (cmp <= 0 && !force) problems.push(cmp === 0 ? `version ${entry.version} is already installed (a different package with the same version)` : `version ${entry.version} is installed, the package has an older ${pkg.version}`);
+    // The signer is pinned: another trusted vendor must not be able to take over an installed module by publishing a higher version.
+    if (entry.signer && entry.signer !== pkg.signer && !force) problems.push(`the installed version is signed by "${entry.signer}", this package by "${pkg.signer}" (to change the vendor on purpose, install with --force)`);
   }
   const st = await state(ctx);
   if (upgrade) st.installed.delete(name);
@@ -176,7 +178,8 @@ const PKG_HELP = `Usage:
   node setup.js pkg verify <file>                                      check the signature and contents
   node setup.js pkg install <file> [--force] [--yes]                   install or upgrade a module from a package
   node setup.js pkg list                                               modules installed from packages
-  node setup.js pkg trust list | add <id> <public key> | remove <id>   keys whose packages are accepted (${TRUST_FILE})`;
+  node setup.js pkg trust list | add <id> <public key> | remove <id>   keys whose packages are accepted (${TRUST_FILE})
+  node setup.js pkg trust allow|deny <id> core|license                 let a key also replace the core or issue licenses (off by default)`;
 
 async function readPackageFile(path) {
   const file = resolve(path);
@@ -258,7 +261,8 @@ export async function cmdPkg(ctx, args) {
       const keys = await readTrust(config.root);
       if (a1 === 'list' && !a2) {
         if (!keys.size) out(`No trusted keys (${TRUST_FILE}): no package can be installed.`);
-        for (const [id, key] of keys) out(`${id.padEnd(24)} ${key.slice(0, 24)}...`);
+        const roles = await readTrustRoles(config.root);
+        for (const [id, key] of keys) out(`${id.padEnd(24)} ${key.slice(0, 24)}...  modules${TRUST_ROLES.filter((r) => roles[r].has(id)).map((r) => `, ${r}`).join('')}`);
         return 0;
       }
       if (a1 === 'add' && a2 && args[3] && !args[4]) {
@@ -270,6 +274,21 @@ export async function cmdPkg(ctx, args) {
         keys.set(a2, args[3]);
         await writeTrust(config.root, keys);
         out(`Key "${a2}" added to ${TRUST_FILE}.`);
+        return 0;
+      }
+      if ((a1 === 'allow' || a1 === 'deny') && a2 && args[3] && !args[4]) {
+        if (!keys.has(a2)) throw new CommandError(`No such key: ${a2}`);
+        if (!TRUST_ROLES.includes(args[3])) throw new CommandError(`The role is one of: ${TRUST_ROLES.join(', ')}`);
+        const roles = await readTrustRoles(config.root);
+        if (a1 === 'allow') {
+          out(args[3] === 'core'
+            ? 'A key allowed for "core" can replace the code of the whole server (with a backup and an automatic rollback). Allow only your own vendor key.'
+            : 'A key allowed for "license" can issue licenses for every licensed module on this server.');
+          if (!(await confirm(ctx, `Allow "${a2}" to sign ${args[3] === 'core' ? 'core updates' : 'licenses'}?`))) { out('Cancelled.'); return 1; }
+          roles[args[3]].add(a2);
+        } else roles[args[3]].delete(a2);
+        await writeTrust(config.root, keys, roles);
+        out(`Key "${a2}": ${args[3]} ${a1 === 'allow' ? 'allowed' : 'no longer allowed'}.`);
         return 0;
       }
       if (a1 === 'remove' && a2 && !args[3]) {

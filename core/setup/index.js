@@ -136,7 +136,7 @@ export async function main(argv, { root = ROOT, env = process.env, stdin = proce
       let release = null;
       try {
         // Commands that change modules/, modules.lock or the module tables run one at a time (with the admin installs too).
-        if (LOCKED.has(command) || (command === 'pkg' && positionals[1] === 'install')) release = await acquireInstallLock(config);
+        if (LOCKED.has(command) || (command === 'pkg' && positionals[1] === 'install') || (command === 'core' && (positionals[1] === 'install' || positionals[1] === 'rollback'))) release = await acquireInstallLock(config);
         return await COMMANDS[command]({ config, db, out, prompt, flags, coreVersion, deps }, positionals.slice(1));
       } catch (err) {
         if (!(err instanceof CommandError)) throw err;

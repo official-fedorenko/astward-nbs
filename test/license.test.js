@@ -21,13 +21,13 @@ test('a signed license opens; the payload is normalized', () => {
   const lic = openLicense(sign(payload({ crm: { expires: '2027-06-30' }, wiki: { expires: null } })), { trusted });
   assert.equal(lic.signer, 'vendor');
   assert.equal(lic.customer, 'Acme');
-  assert.equal(lic.modules.get('crm'), Date.parse('2027-06-30T00:00:00Z'));
+  assert.equal(lic.modules.get('crm'), Date.parse('2027-06-30T23:59:59.999Z'), 'a date alone runs to the end of that day');
   assert.equal(lic.modules.get('wiki'), null);
 });
 
 test('a license is refused when the signature, the key or the content is wrong', () => {
   const text = sign(payload({ crm: { expires: null } }));
-  assert.throws(() => openLicense(text, { trusted: new Map() }), /not in trust\.json/);
+  assert.throws(() => openLicense(text, { trusted: new Map() }), /not allowed to sign licenses/);
   assert.throws(() => openLicense(text, { trusted: new Map([['vendor', other.publicKey]]) }), /signature is wrong/);
   const file = JSON.parse(text);
   const forged = Buffer.from(JSON.stringify(payload({ crm: { expires: null }, hack: { expires: null } })), 'utf8').toString('base64url');
@@ -50,7 +50,7 @@ test('the vendor cannot sign a payload the client would refuse', () => {
 });
 
 test('module states: ok, grace, expired, missing', () => {
-  const end = Date.parse('2027-01-01T00:00:00Z');
+  const end = Date.parse('2027-01-01T23:59:59.999Z');
   const lic = openLicense(sign(payload({ crm: { expires: '2027-01-01' }, wiki: { expires: null } })), { trusted });
   assert.equal(moduleState(lic, 'crm', end - 10 * DAY).state, 'ok');
   assert.equal(moduleState(lic, 'crm', end - 10 * DAY).daysLeft, 10);
@@ -77,7 +77,7 @@ const call = (path, method) => new Promise((resolve, reject) => {
 before(async () => {
   root = mkdtempSync(join(tmpdir(), 'nbs-lic-'));
   mkdirSync(join(root, 'public'));
-  writeFileSync(join(root, 'trust.json'), JSON.stringify({ keys: { vendor: keys.publicKey } }));
+  writeFileSync(join(root, 'trust.json'), JSON.stringify({ keys: { vendor: keys.publicKey }, roles: { license: ['vendor'] } }));
   const config = loadConfig({ root, file: 'x', env: { PORT: '0', SITE_URL: 'http://localhost:1' } });
   app = createApp({ config, log: createLogger({ console: false }) });
   app.modules.manifests.set('crm', { name: 'crm', license: true });

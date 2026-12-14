@@ -73,10 +73,19 @@ export function publicKeyFromString(text) {
   return key;
 }
 
-/** trust.json: { "keys": { "<id>": "<public key>" } }. A missing file means no trusted keys. */
-export async function readTrust(root) {
+/**
+ * trust.json: { "keys": { "<id>": "<public key>" }, "roles": { "core": ["<id>"], "license": ["<id>"] } }.
+ * Every listed key may sign MODULE packages. Replacing the core and issuing licenses are separate powers: only keys named in
+ * roles.core / roles.license have them (a module vendor's key cannot replace the core or license itself). Missing file: no keys.
+ */
+export const TRUST_ROLES = Object.freeze(['core', 'license']);
+
+async function readTrustFile(root) {
   let text;
-  try { text = await readFile(join(root, TRUST_FILE), 'utf8'); } catch (e) { if (e.code === 'ENOENT') return new Map(); throw e; }
+  try { text = await readFile(join(root, TRUST_FILE), 'utf8'); } catch (e) {
+    if (e.code === 'ENOENT') return { keys: new Map(), roles: Object.fromEntries(TRUST_ROLES.map((r) => [r, new Set()])) };
+    throw e;
+  }
   let data;
   try { data = JSON.parse(text.replace(/^﻿/, '')); } catch (e) { throw new PackageError(`${TRUST_FILE}: invalid JSON (${e.message})`); }
   if (!isObject(data) || !isObject(data.keys)) throw new PackageError(`${TRUST_FILE}: an object { "keys": { "<id>": "<public key>" } } was expected`);
@@ -86,13 +95,47 @@ export async function readTrust(root) {
     publicKeyFromString(key);
     out.set(id, key);
   }
-  return out;
+  const roles = {};
+  if (data.roles !== undefined && !isObject(data.roles)) throw new PackageError(`${TRUST_FILE}: "roles" must be an object { "core": [ids], "license": [ids] }`);
+  for (const role of TRUST_ROLES) {
+    const ids = data.roles?.[role] ?? [];
+    if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string' || !out.has(id))) throw new PackageError(`${TRUST_FILE}: roles.${role} must list ids of keys in "keys"`);
+    roles[role] = new Set(ids);
+  }
+  return { keys: out, roles };
 }
 
-export async function writeTrust(root, keys) {
+/** All trusted keys: Map(id -> public key). They may sign module packages. */
+export async function readTrust(root) {
+  return (await readTrustFile(root)).keys;
+}
+
+/** { core: Set(ids), license: Set(ids) } */
+export async function readTrustRoles(root) {
+  return (await readTrustFile(root)).roles;
+}
+
+/** The keys that may sign for a role ("core" or "license"): Map(id -> public key). */
+export async function trustedFor(root, role) {
+  if (!TRUST_ROLES.includes(role)) throw new Error(`unknown trust role "${role}"`);
+  const { keys, roles } = await readTrustFile(root);
+  return new Map([...keys].filter(([id]) => roles[role].has(id)));
+}
+
+/** A clear refusal when a signer is trusted for modules but not for this role; null when the role is granted or the key unknown. */
+export async function roleProblem(root, signer, role) {
+  const { keys, roles } = await readTrustFile(root);
+  if (!keys.has(signer) || roles[role].has(signer)) return null;
+  return `the key "${signer}" is trusted for modules but not allowed to sign ${role === 'core' ? 'core updates' : 'licenses'} (allow it on the server with: node setup.js pkg trust allow ${signer} ${role})`;
+}
+
+export async function writeTrust(root, keys, roles) {
   const file = join(root, TRUST_FILE);
   const tmp = `${file}.tmp-${process.pid}`;
+  roles ??= await readTrustRoles(root); // keep the roles when only keys change (a broken trust.json stops here, it never wipes them)
   const obj = { keys: Object.fromEntries([...keys].sort(([a], [b]) => (a < b ? -1 : 1))) };
+  const kept = Object.fromEntries(TRUST_ROLES.map((r) => [r, [...(roles[r] ?? [])].filter((id) => keys.has(id)).sort()]).filter(([, ids]) => ids.length));
+  if (Object.keys(kept).length) obj.roles = kept;
   try {
     await writeFile(tmp, JSON.stringify(obj, null, 2) + '\n', 'utf8');
     await rename(tmp, file);
@@ -159,15 +202,13 @@ export async function buildPackage({ dir, privateKey, signer, created = new Date
 // --- the core package ----------------------------------------------------------------------------------
 // kind "core": the code of the template itself. Only these paths can be in it, so that a signed package can never overwrite
 // data, settings, keys, locks, other modules, installed themes or project files.
-export const CORE_FILES = Object.freeze(['package.json', 'start.js', 'server.js', 'setup.js', 'config.js']);
-export const CORE_DIRS = Object.freeze(['core', 'i18n', 'packs', 'public', 'views', 'deploy', 'docs', 'themes/default', 'modules/auth', 'modules/admin']);
-// Project layers: a core package only adds these files when missing, it never overwrites a file the project may have changed.
-export const PROJECT_OWNED = Object.freeze(['views/', 'public/']);
+// The allowed paths are defined in core-rollback.js (which must not import anything from the core); project layers (views/,
+// public/) are only added when missing, never overwritten.
+import { CORE_FILES, CORE_DIRS, isCorePath, isProjectOwned } from './core-rollback.js';
+export { CORE_FILES, CORE_DIRS, isCorePath, isProjectOwned };
 export const CORE_REQUIRED = Object.freeze(['package.json', 'start.js', 'server.js', 'setup.js', 'config.js', 'core/app.js', 'core/pkg.js', 'modules/auth/module.json', 'modules/admin/module.json']);
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
 
-export const isCorePath = (path) => CORE_FILES.includes(path) || CORE_DIRS.some((d) => path.startsWith(`${d}/`));
-export const isProjectOwned = (path) => PROJECT_OWNED.some((d) => path.startsWith(d));
 
 /** Packs the core of a template checkout (only the allowed paths) and signs it. The version is taken from package.json. */
 export async function buildCorePackage({ dir, privateKey, signer, created = new Date().toISOString() }) {
@@ -294,16 +335,17 @@ export function openPackage(buf, { trusted }) {
   return { kind: 'module', name: module.name, version: module.version, created: typeof manifest.created === 'string' ? manifest.created.slice(0, 40) : '', signer: manifest.signer, module, files, sha256: sha256(buf) };
 }
 
-/** The kind of a package ("module" or "core") read from the manifest WITHOUT checking anything: only to pick the installer, which opens it properly. */
-export function peekKind(buf) {
+/** kind and signer read from the manifest WITHOUT checking anything: only to pick the installer or explain a refusal. */
+export function peekManifest(buf) {
   try {
     if (!Buffer.isBuffer(buf) || !buf.subarray(0, MAGIC.length).equals(MAGIC)) return null;
     const len = buf.readUInt32BE(MAGIC.length);
     if (len > LIMITS.manifestBytes) return null;
-    const kind = JSON.parse(buf.subarray(MAGIC.length + 4, MAGIC.length + 4 + len).toString('utf8')).kind;
-    return kind === 'core' || kind === 'module' ? kind : null;
+    const m = JSON.parse(buf.subarray(MAGIC.length + 4, MAGIC.length + 4 + len).toString('utf8'));
+    return { kind: m.kind === 'core' || m.kind === 'module' ? m.kind : null, signer: typeof m.signer === 'string' && SIGNER_RE.test(m.signer) ? m.signer : null };
   } catch { return null; }
 }
+export const peekKind = (buf) => peekManifest(buf)?.kind ?? null;
 
 /** A temporary file name for atomic writes. */
 export const tmpSuffix = () => `.tmp-${randomBytes(6).toString('hex')}`;
