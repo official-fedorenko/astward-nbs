@@ -5,12 +5,13 @@
 {{#if restartPending}}
 <div class="card">
 <p>{{t 'admin.updates.restart_needed'}}</p>
-{{#if canRestart}}
-<form method="post" action="/admin/updates/restart"><button type="submit">{{t 'admin.updates.restart'}}</button></form>
-{{else}}
+{{#unless canRestart}}
 <p>{{t 'admin.updates.restart_manual'}}</p>
-{{/if}}
+{{/unless}}
 </div>
+{{/if}}
+{{#if canRestart}}
+<form method="post" action="/admin/updates/restart"><p><button type="submit">{{t 'admin.updates.restart'}}</button></p></form>
 {{/if}}
 
 <h2>{{t 'admin.updates.upload'}}</h2>

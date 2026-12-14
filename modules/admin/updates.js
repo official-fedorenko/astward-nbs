@@ -13,6 +13,7 @@ import { readLock } from '../../core/setup/lock.js';
 import { CommandError } from '../../core/setup/commands.js';
 import { acquireInstallLock } from '../../core/setup/install-lock.js';
 import { coreRelease } from '../../core/semver.js';
+import { requestRestart } from '../../core/supervisor.js';
 
 const TOKEN_RE = /^[0-9a-f]{32}$/;
 const INCOMING_TTL_MS = 60 * 60 * 1000;
@@ -112,24 +113,28 @@ export function registerUpdates(app, { render, back, opts }) {
     if (busy) return back(res, '/admin/updates', 'update_busy');
     busy = true;
     let release = null;
+    let outcome;
     try {
       release = await acquireInstallLock(config); // the CLI takes the same lock
       const buf = await readFile(e.file);
-      if (sha256(buf) !== e.sha) return back(res, '/admin/updates', 'update_bad_token'); // the stored file changed: refuse
-      const result = await installPackage(ctx(), buf);
-      await app.audit({ userId: req.user.id, action: 'admin.update.install', target: result.name, details: { version: result.version, previous: result.previous, status: result.status, sha256: e.sha }, req });
-      if (result.status !== 'same') restartPending = true;
-      return back(res, '/admin/updates', result.status === 'same' ? 'update_same' : 'update_installed');
+      if (sha256(buf) !== e.sha) outcome = 'update_bad_token'; // the stored file changed: refuse
+      else {
+        const result = await installPackage(ctx(), buf);
+        await app.audit({ userId: req.user.id, action: 'admin.update.install', target: result.name, details: { version: result.version, previous: result.previous, status: result.status, sha256: e.sha }, req });
+        if (result.status !== 'same') restartPending = true;
+        outcome = result.status === 'same' ? 'update_same' : 'update_installed';
+      }
     } catch (err) {
       log.warn(`Package installation failed: ${err.message}`);
       reasons.set(req.user.id, err instanceof CommandError ? err.message : app.t(req.lang, 'admin.msg.update_read'));
-      return back(res, '/admin/updates', 'update_failed');
+      outcome = 'update_failed';
     } finally {
       await release?.();
       busy = false;
       incoming.delete(token);
-      await rm(e.file, { force: true });
+      await rm(e.file, { force: true }); // before the answer: the client must not see the leftovers
     }
+    return back(res, '/admin/updates', outcome);
   }, opts);
 
   router.post('/admin/updates/cancel', async (req, res) => {
@@ -144,6 +149,7 @@ export function registerUpdates(app, { render, back, opts }) {
     if (!supervised) return back(res, '/admin/updates', 'update_no_restart');
     await app.audit({ userId: req.user.id, action: 'admin.restart', req });
     restartPending = false;
+    requestRestart(); // under the built-in supervisor: it starts a new server; under a service manager: it does
     setTimeout(() => process.kill(process.pid, 'SIGTERM'), 400).unref();
     return back(res, '/admin/updates', 'update_restarting');
   }, opts);

@@ -12,4 +12,10 @@ if (major < MIN_MAJOR) {
 const { suppressExperimentalWarning } = await import('./core/preflight.js');
 suppressExperimentalWarning();
 
-await import('./server.js');
+const { shouldSupervise, supervise, listenForStop } = await import('./core/supervisor.js');
+if (shouldSupervise()) {
+  supervise((await import('node:url')).fileURLToPath(import.meta.url));
+} else {
+  listenForStop();
+  await import('./server.js');
+}
