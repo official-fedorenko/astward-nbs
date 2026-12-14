@@ -75,8 +75,12 @@ export function publicKeyFromString(text) {
 
 /**
  * trust.json: { "keys": { "<id>": "<public key>" }, "roles": { "core": ["<id>"], "license": ["<id>"] } }.
- * Every listed key may sign MODULE packages. Replacing the core and issuing licenses are separate powers: only keys named in
- * roles.core / roles.license have them (a module vendor's key cannot replace the core or license itself). Missing file: no keys.
+ * Three kinds of key:
+ *   - no role: a package key, signs MODULE packages only;
+ *   - in roles.core: also signs CORE packages (replaces the whole server);
+ *   - in roles.license and NOT in roles.core: a LICENSE key, signs licenses only and never any package. Such a key may live on
+ *     an online hub to issue licenses: stolen, it can change licenses but cannot install code.
+ * A key in both roles signs everything. Missing file: no keys.
  */
 export const TRUST_ROLES = Object.freeze(['core', 'license']);
 
@@ -105,9 +109,17 @@ async function readTrustFile(root) {
   return { keys: out, roles };
 }
 
-/** All trusted keys: Map(id -> public key). They may sign module packages. */
+/** All trusted keys: Map(id -> public key), for listing. To verify a package use trustedForPackages() or trustedFor(). */
 export async function readTrust(root) {
   return (await readTrustFile(root)).keys;
+}
+
+const licenseOnly = (roles, id) => roles.license.has(id) && !roles.core.has(id);
+
+/** The keys that may sign MODULE packages: every key except license-only ones. */
+export async function trustedForPackages(root) {
+  const { keys, roles } = await readTrustFile(root);
+  return new Map([...keys].filter(([id]) => !licenseOnly(roles, id)));
 }
 
 /** { core: Set(ids), license: Set(ids) } */
@@ -117,7 +129,8 @@ export async function readTrustRoles(root) {
 
 /** The keys that may sign for a role ("core" or "license"): Map(id -> public key). */
 export async function trustedFor(root, role) {
-  if (!TRUST_ROLES.includes(role)) throw new Error(`unknown trust role "${role}"`);
+  if (!TRUST_ROLES.includes(role) && role !== 'module') throw new Error(`unknown trust role "${role}"`);
+  if (role === 'module') return trustedForPackages(root);
   const { keys, roles } = await readTrustFile(root);
   return new Map([...keys].filter(([id]) => roles[role].has(id)));
 }
@@ -125,7 +138,11 @@ export async function trustedFor(root, role) {
 /** A clear refusal when a signer is trusted for modules but not for this role; null when the role is granted or the key unknown. */
 export async function roleProblem(root, signer, role) {
   const { keys, roles } = await readTrustFile(root);
-  if (!keys.has(signer) || roles[role].has(signer)) return null;
+  if (!keys.has(signer)) return null;
+  if (role === 'module' || (role === 'core' && licenseOnly(roles, signer))) {
+    return licenseOnly(roles, signer) ? `the key "${signer}" is a license key: it signs licenses only, never packages` : null;
+  }
+  if (roles[role].has(signer)) return null;
   return `the key "${signer}" is trusted for modules but not allowed to sign ${role === 'core' ? 'core updates' : 'licenses'} (allow it on the server with: node setup.js pkg trust allow ${signer} ${role})`;
 }
 

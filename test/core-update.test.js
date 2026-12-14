@@ -245,3 +245,8 @@ test('only a key allowed for "core" can sign a core update', async () => {
   put(root, 'trust.json', JSON.stringify({ keys: { vendor: keys.publicKey } }));
   await assert.rejects(previewCore(ctx, await build()), /not allowed to sign core updates/);
 });
+
+test('a license-only key cannot sign a core package', async () => {
+  put(root, 'trust.json', JSON.stringify({ keys: { vendor: keys.publicKey }, roles: { license: ['vendor'] } }));
+  await assert.rejects(previewCore(ctx, await build()), /license key: it signs licenses only/);
+});

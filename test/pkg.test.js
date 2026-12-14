@@ -390,3 +390,22 @@ test('writeTrust refuses to rewrite a broken trust.json instead of dropping its 
   await assert.rejects(writeTrust(root, new Map([['acme', KEYS.publicKey]])), /invalid JSON/);
   assert.equal(readFileSync(join(root, 'trust.json'), 'utf8'), '{ broken');
 });
+
+test('a license-only key signs no package; a key allowed for core as well still does', async () => {
+  assert.equal(await run(['pkg', 'trust', 'add', 'hub', KEYS.publicKey, '--yes']), 0, text());
+  assert.equal(await run(['pkg', 'trust', 'allow', 'hub', 'license', '--yes']), 0, text());
+  const buf = await build(src('mlic', moduleFiles('1.0.0')), { signer: 'hub' });
+  const file = join(work, 'by-hub.nbspkg');
+  writeFileSync(file, buf);
+  lines.length = 0;
+  assert.equal(await run(['pkg', 'install', file, '--yes']), 1);
+  assert.match(text(), /"hub" is a license key: it signs licenses only, never packages/);
+  lines.length = 0;
+  assert.equal(await run(['pkg', 'verify', file]), 1);
+  lines.length = 0;
+  await run(['pkg', 'trust', 'list']);
+  assert.match(text(), /hub .*licenses only/);
+  assert.equal(await run(['pkg', 'trust', 'allow', 'hub', 'core', '--yes']), 0, text());
+  lines.length = 0;
+  assert.equal(await run(['pkg', 'install', file, '--yes']), 0, text());
+});

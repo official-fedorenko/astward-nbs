@@ -4,7 +4,7 @@
 import { mkdir, writeFile, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import { join, dirname, resolve, basename } from 'node:path';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
-import { openPackage, buildPackage, buildCorePackage, generateKeyPair, readTrust, readTrustRoles, writeTrust, TRUST_ROLES, publicKeyFromString, PackageError, TRUST_FILE, LIMITS, tmpSuffix } from '../pkg.js';
+import { openPackage, buildPackage, buildCorePackage, generateKeyPair, readTrust, readTrustRoles, writeTrust, TRUST_ROLES, trustedForPackages, trustedFor, roleProblem, peekManifest, publicKeyFromString, PackageError, TRUST_FILE, LIMITS, tmpSuffix } from '../pkg.js';
 import { ManifestError } from '../modules.js';
 import { readLock, writeLock } from './lock.js';
 import { exists, removeTree } from '../fsutil.js';
@@ -33,7 +33,11 @@ export const packagesDir = (config) => join(config.dirs.data, 'packages');
 export async function previewPackage(ctx, buf, { force = false, restore = false } = {}) {
   const { config } = ctx;
   let pkg;
-  try { pkg = openPackage(buf, { trusted: await readTrust(config.root) }); } catch (err) { throw asCommandError(err); }
+  try { pkg = openPackage(buf, { trusted: await trustedForPackages(config.root) }); } catch (err) {
+    const signer = peekManifest(buf)?.signer;
+    const why = signer ? await roleProblem(config.root, signer, 'module') : null;
+    throw why ? new CommandError(`The package cannot be installed: ${why}`) : asCommandError(err);
+  }
   if (pkg.kind === 'core') throw new CommandError('This is a core package: install it with "node setup.js core install" or on the Updates page');
   const { name, module: manifest } = pkg;
   const problems = [];
@@ -179,7 +183,8 @@ const PKG_HELP = `Usage:
   node setup.js pkg install <file> [--force] [--yes]                   install or upgrade a module from a package
   node setup.js pkg list                                               modules installed from packages
   node setup.js pkg trust list | add <id> <public key> | remove <id>   keys whose packages are accepted (${TRUST_FILE})
-  node setup.js pkg trust allow|deny <id> core|license                 let a key also replace the core or issue licenses (off by default)`;
+  node setup.js pkg trust allow|deny <id> core|license                 core: the key also replaces the core; license: the key issues licenses
+                                                                       and, unless allowed for core too, signs no package at all`;
 
 async function readPackageFile(path) {
   const file = resolve(path);
@@ -231,7 +236,7 @@ export async function cmdPkg(ctx, args) {
       return 0;
     }
     if (sub === 'verify' && a1 && !a2) {
-      const pkg = openPackage(await readPackageFile(a1), { trusted: await readTrust(config.root) });
+      const pkg = openPackage(await readPackageFile(a1), { trusted: peekManifest(await readPackageFile(a1))?.kind === 'core' ? await trustedFor(config.root, 'core') : await trustedForPackages(config.root) });
       out(`OK: ${pkg.kind === 'core' ? 'core package' : pkg.name} ${pkg.version}, ${pkg.files.length} files, signed by "${pkg.signer}" (${pkg.created || 'no date'}).`);
       out(`SHA-256: ${pkg.sha256}`);
       return 0;
@@ -262,7 +267,10 @@ export async function cmdPkg(ctx, args) {
       if (a1 === 'list' && !a2) {
         if (!keys.size) out(`No trusted keys (${TRUST_FILE}): no package can be installed.`);
         const roles = await readTrustRoles(config.root);
-        for (const [id, key] of keys) out(`${id.padEnd(24)} ${key.slice(0, 24)}...  modules${TRUST_ROLES.filter((r) => roles[r].has(id)).map((r) => `, ${r}`).join('')}`);
+        for (const [id, key] of keys) {
+          const what = roles.license.has(id) && !roles.core.has(id) ? 'licenses only' : `modules${roles.core.has(id) ? ', core' : ''}${roles.license.has(id) ? ', licenses' : ''}`;
+          out(`${id.padEnd(24)} ${key.slice(0, 24)}...  ${what}`);
+        }
         return 0;
       }
       if (a1 === 'add' && a2 && args[3] && !args[4]) {
@@ -283,7 +291,7 @@ export async function cmdPkg(ctx, args) {
         if (a1 === 'allow') {
           out(args[3] === 'core'
             ? 'A key allowed for "core" can replace the code of the whole server (with a backup and an automatic rollback). Allow only your own vendor key.'
-            : 'A key allowed for "license" can issue licenses for every licensed module on this server.');
+            : 'A key allowed for "license" can issue licenses for every licensed module on this server. Unless it is also allowed for "core", it becomes a LICENSE KEY: it no longer signs any package (modules included), so it may live on the hub.');
           if (!(await confirm(ctx, `Allow "${a2}" to sign ${args[3] === 'core' ? 'core updates' : 'licenses'}?`))) { out('Cancelled.'); return 1; }
           roles[args[3]].add(a2);
         } else roles[args[3]].delete(a2);
