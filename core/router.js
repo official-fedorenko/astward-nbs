@@ -2,7 +2,7 @@
 // Knows nothing about HTTP objects or the language prefix: server.js and i18n handle those.
 
 const METHODS = ['get', 'post', 'put', 'patch', 'delete'];
-const OPTION_KEYS = new Set(['private', 'roles', 'noindex', 'public', 'bodyLimit', 'lang', 'langs', 'loginLimit', 'area']);
+const OPTION_KEYS = new Set(['private', 'roles', 'noindex', 'public', 'bodyLimit', 'lang', 'langs', 'loginLimit', 'area', 'bearer']);
 const PARAM_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 function fail(method, path, msg) {
@@ -21,7 +21,7 @@ export function normalizeOptions(method, path, options = {}) {
   if (o.area !== undefined && o.area !== 'site' && o.area !== 'admin') fail(method, path, 'area: "site" or "admin"');
   o.public ??= false;
   if (typeof o.loginLimit === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,30}$/.test(o.loginLimit)) { /* name of the body field with the login */ } else if (o.loginLimit !== undefined && typeof o.loginLimit !== 'boolean') fail(method, path, 'loginLimit: true, false or the name of the body field with the login');
-  for (const flag of ['private', 'noindex', 'public', 'lang']) {
+  for (const flag of ['private', 'noindex', 'public', 'lang', 'bearer']) {
     if (o[flag] !== undefined && typeof o[flag] !== 'boolean') fail(method, path, `${flag} must be true or false`);
   }
   if (o.roles !== undefined) {
@@ -38,6 +38,12 @@ export function normalizeOptions(method, path, options = {}) {
       fail(method, path, 'langs: a non-empty array of language codes');
     }
     o.langs = Object.freeze([...o.langs]);
+  }
+  if (o.bearer) {
+    // A token-authenticated API route (a client that is not a browser): no cookies, no session, no CSRF check; the handler checks the token.
+    if (!path.startsWith('/api/')) fail(method, path, 'bearer only for paths under /api/');
+    if (o.private || o.roles || o.public || o.loginLimit) fail(method, path, 'bearer is incompatible with private, roles, public and loginLimit (the route never uses the session)');
+    o.noindex = true;
   }
   if (o.roles) o.private = true; // roles implies private
   if (o.private) o.noindex = true; // private implies noindex

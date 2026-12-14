@@ -372,7 +372,13 @@ export function createApp({ config, log, db, passwordOptions, loginLimitOptions 
       if (o.private) { res.setHeader('Cache-Control', 'no-store'); addVary(res, 'Cookie'); } // private pages do not stay in caches or in "back"
 
       // Order: CSRF, login limit (address), login and roles, and only then reading the body.
-      if (BODY_METHODS.has(req.method)) {
+      // A bearer route is for non-browser clients: the token is in the Authorization header, the session cookie is never read.
+      if (o.bearer) {
+        const bm = /^Bearer ([A-Za-z0-9._~+/=-]{16,512})$/.exec(String(req.headers.authorization ?? ''));
+        if (!bm) throw new HttpError(401, undefined, { headers: { 'WWW-Authenticate': 'Bearer' } });
+        req.bearerToken = bm[1];
+      }
+      if (BODY_METHODS.has(req.method) && !o.bearer) {
         const csrf = checkCsrf(req, config);
         if (!csrf.ok) { log.warn(`CSRF: ${req.method} ${pathname} rejected (${csrf.reason})`); throw new HttpError(403, 'Forbidden', { code: 'csrf' }); }
       }

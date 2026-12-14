@@ -103,7 +103,7 @@ The modules `ws`, `files`, `scheduler` and all future ones are not part of the t
 
 ```
 router.get(path, handler, options)   // also post, put, patch, delete
-options: { private, roles, noindex, public, bodyLimit, lang, langs, loginLimit }
+options: { private, roles, noindex, public, bodyLimit, lang, langs, loginLimit, bearer }
 ```
 
 - `private` (default false): requires login. Implies `noindex`.
@@ -111,6 +111,7 @@ options: { private, roles, noindex, public, bodyLimit, lang, langs, loginLimit }
 - `noindex`: the `X-Robots-Tag: noindex` header. Default false; for JSON responses and error pages the core sets `noindex` itself.
 - `public`: goes into `sitemap.xml`. Incompatible with `private`, `noindex` and `lang: false`.
 - `bodyLimit`: request body limit for the route (file uploads).
+- `bearer`: a token-authenticated API route for clients that are not browsers (the hub agent). Only under `/api/`, incompatible with `private`, `roles`, `public`, `loginLimit`. The core requires an `Authorization: Bearer <token>` header (401 with `WWW-Authenticate: Bearer` otherwise), passes the token as `req.bearerToken`, skips the CSRF check (there are no cookies to forge) and never loads the session or `req.user`. The handler checks the token itself.
 - `lang` (default true): `false` disables the language prefix (login, admin). `/api/*` paths and service paths (see the prefix table) are prefix-free by core rule, the flag is not needed for them; a route under `/api/` without `lang: false` still works without a prefix.
 - `langs` (default all from `LANGS`): in which languages the page exists. `hreflang` (in `{{head}}`) and `xhtml:link` in `sitemap.xml` are built from it; `x-default` points to the version in `DEFAULT_LANG`.
 - An unauthenticated GET to a `private` page redirects to `/login?next=<path>`; `next` is accepted only as a relative path (open redirect protection). For `/api/*` and non-GET the response is 401.

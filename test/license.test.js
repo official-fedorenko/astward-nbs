@@ -126,3 +126,34 @@ test('an expired license (past the grace period) makes the module read-only agai
   assert.match(app.license.problem, /not valid JSON/);
   assert.equal((await call('/crm', 'POST')).status, 403);
 });
+
+// --- bearer routes (token-authenticated API for non-browser clients, e.g. the hub agent) ---
+
+test('bearer routes: no CSRF check, the token is required and passed to the handler, bad options are refused', async () => {
+  const s = app.router.scoped('free');
+  s.router.post('/api/echo', (req, res) => res.json({ token: req.bearerToken, user: req.user ?? null }), { bearer: true });
+  s.commit();
+  const post = (headers) => new Promise((resolve, reject) => {
+    const r = http.request({ port, host: '127.0.0.1', path: '/api/echo', method: 'POST', headers }, (res) => {
+      let text = '';
+      res.on('data', (c) => { text += c; });
+      res.on('end', () => resolve({ status: res.statusCode, text, headers: res.headers }));
+    });
+    r.on('error', reject);
+    r.end('{}');
+  });
+  const token = 'T'.repeat(43);
+  const ok = await post({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }); // no Origin, no Sec-Fetch-Site
+  assert.equal(ok.status, 200);
+  assert.deepEqual(JSON.parse(ok.text), { token, user: null });
+  const none = await post({ 'Content-Type': 'application/json' });
+  assert.equal(none.status, 401);
+  assert.equal(none.headers['www-authenticate'], 'Bearer');
+  assert.equal((await post({ Authorization: 'Bearer short' })).status, 401);
+  assert.equal((await post({ Authorization: 'Basic abcdefghijklmnopqrstuvwxyz' })).status, 401);
+  const bad = app.router.scoped('free');
+  assert.throws(() => bad.router.post('/other', () => {}, { bearer: true }), /under \/api\//);
+  assert.throws(() => bad.router.post('/api/x', () => {}, { bearer: true, private: true }), /incompatible/);
+  assert.throws(() => bad.router.post('/api/x', () => {}, { bearer: 'yes' }), /true or false/);
+  bad.abandon();
+});
