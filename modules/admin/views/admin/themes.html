@@ -1,0 +1,33 @@
+{{layout 'admin'}}
+<h1>{{t 'admin.themes.title'}}</h1>
+<p>{{t 'admin.themes.intro'}}</p>
+{{#each areas}}
+<h2>{{label}}</h2>
+<table>
+<tr><th>{{t 'admin.col.title'}}</th><th>{{t 'admin.col.version'}}</th><th>{{t 'admin.col.state'}}</th><th></th></tr>
+{{#each options}}
+<tr>
+<td>{{title}} ({{name}})</td><td>{{version}}</td><td>{{#if current}}{{t 'admin.themes.active'}}{{/if}}</td>
+<td>{{#unless current}}<form method="post" action="/admin/themes/use"><input type="hidden" name="area" value="{{area}}"><input type="hidden" name="name" value="{{name}}"><button type="submit">{{t 'admin.themes.use'}}</button></form>{{/unless}}</td>
+</tr>
+{{/each}}
+</table>
+{{/each}}
+
+<h2>{{t 'admin.themes.installed'}}</h2>
+<table>
+<tr><th>{{t 'admin.col.title'}}</th><th>{{t 'admin.col.version'}}</th><th>{{t 'admin.col.source'}}</th><th></th></tr>
+{{#each installed}}
+<tr>
+<td>{{title}} ({{name}})</td><td>{{version}}</td><td>{{source}}</td>
+<td>{{#if canRemove}}<form method="post" action="/admin/themes/{{name}}/remove" style="display:inline"><button type="submit">{{t 'admin.action.remove'}}</button></form>{{/if}}</td>
+</tr>
+{{/each}}
+</table>
+
+<h2>{{t 'admin.themes.install'}}</h2>
+<p>{{t 'admin.themes.install_warning'}}</p>
+<p>{{t 'admin.themes.install_hint'}}</p>
+<form method="post" action="/admin/themes/install">
+<p><input type="text" name="source" size="50" maxlength="200" required placeholder="https://github.com/owner/repository"> <button type="submit">{{t 'admin.action.install'}}</button></p>
+</form>

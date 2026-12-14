@@ -1,0 +1,15 @@
+{
+  "name": "astward-nbs",
+  "version": "0.1.0",
+  "description": "Stock dependency-free Node server: modules, SQLite + optional Postgres, authentication, admin panel",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node start.js",
+    "dev": "node --watch start.js",
+    "test": "node test/run.js"
+  }
+}

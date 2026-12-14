@@ -1,0 +1,68 @@
+/* Default theme, admin: shares the colors of the site (site.css) with a denser layout. */
+@import url("site.css");
+body.admin { --max: none; background: var(--soft); }
+body.admin main.wrap { padding-top: 1.25rem; padding-bottom: 3rem; }
+/* Shell: a top bar, a collapsible menu on the left, the page on the right. */
+.top { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: .9rem; min-height: 2.9rem; padding: 0 1rem; background: #15191f; color: #fff; font-size: .9rem; }
+.top a { color: #fff; opacity: .8; text-decoration: none; }
+.top a:hover { opacity: 1; }
+.badge { display: inline-block; margin-left: .4rem; padding: .05rem .55rem; border-radius: 999px; background: var(--accent); color: var(--accent-fg); font-size: .72rem; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; vertical-align: 1px; }
+.nav-toggle { display: inline-flex; flex-direction: column; justify-content: center; gap: 4px; width: 2rem; height: 2rem; margin: 0; padding: 0 .35rem; background: transparent; border: 0; border-radius: var(--radius-s); cursor: pointer; }
+.nav-toggle span { display: block; width: 100%; height: 2px; background: #fff; border-radius: 2px; }
+.nav-toggle:hover { background: rgba(255, 255, 255, .14); filter: none; }
+
+.shell { display: flex; align-items: flex-start; flex: 1; width: 100%; }
+.side { position: sticky; top: 2.9rem; flex: 0 0 15rem; width: 15rem; height: calc(100vh - 2.9rem); display: flex; flex-direction: column; justify-content: space-between; gap: 1rem; padding: 1rem .75rem; background: var(--card); border-right: 1px solid var(--line); overflow-y: auto; transition: margin-left .22s ease, visibility .22s; }
+body.nav-closed .side { margin-left: -15rem; visibility: hidden; }
+.side .menu { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .15rem; }
+.side .menu a { display: block; padding: .5rem .8rem; border-radius: var(--radius-s); color: var(--fg); text-decoration: none; font-weight: 550; font-size: .95rem; }
+.side .menu a:hover { background: var(--soft); }
+.side .menu a[aria-current] { background: var(--accent-soft); color: var(--accent); }
+.side-foot { display: flex; flex-direction: column; align-items: center; gap: .6rem; padding-top: .8rem; border-top: 1px solid var(--line); }
+.side-foot form { margin: 0; display: flex; justify-content: center; gap: .25rem; }
+.side-foot button { margin: 0; padding: .35rem .8rem; font-size: .85rem; background: transparent; color: var(--fg); border-color: var(--line); font-weight: 550; }
+.side-foot button:hover { background: var(--soft); filter: none; }
+.side-foot button[aria-current] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-soft); opacity: 1; }
+.scrim { display: none; }
+body.admin main.wrap { flex: 1; min-width: 0; margin: 0; max-width: none; padding-left: 1.5rem; padding-right: 1.5rem; }
+
+@media (max-width: 50rem) {
+  /* a narrow screen: the menu floats over the page instead of pushing it */
+  .side { position: fixed; left: 0; z-index: 20; margin-left: 0; box-shadow: 0 0 28px rgba(16, 24, 40, .25); }
+  body.nav-closed .side { margin-left: -16rem; }
+  body:not(.nav-closed) .scrim { display: block; position: fixed; inset: 2.9rem 0 0 0; z-index: 10; background: rgba(16, 24, 40, .35); }
+  body.admin main.wrap { padding-left: 1rem; padding-right: 1rem; }
+}
+@media (prefers-reduced-motion: reduce) { .side { transition: none; } }
+body.admin, body.admin .shell { min-height: 0; }
+
+body.admin h1 { font-size: 1.6rem; margin: 0 0 1rem; }
+body.admin h2 { font-size: 1.1rem; margin: 2rem 0 .5rem; }
+body.admin p { max-width: 50rem; }
+body.admin table { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; border-collapse: separate; border-spacing: 0; }
+body.admin th { background: var(--soft); }
+body.admin tr:last-child td { border-bottom: 0; }
+body.admin tbody tr:hover td, body.admin table tr:hover td { background: color-mix(in srgb, var(--accent-soft) 45%, transparent); }
+body.admin td form { display: inline; }
+body.admin td button { margin: 0; padding: .25rem .7rem; font-size: .85rem; background: transparent; color: var(--accent); border-color: var(--line); }
+body.admin td button:hover { background: var(--accent-soft); filter: none; }
+body.admin [role=status], body.admin [role=alert] { padding: .65rem .9rem; border-radius: var(--radius-s); background: var(--card); border: 1px solid var(--line); max-width: 50rem; }
+body.admin .ok[role=status] { border-color: var(--ok); }
+body.admin .error[role=status], body.admin .error[role=alert] { border-color: var(--error); }
+body.admin form:not(td form):not(.side-foot form) { max-width: none; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem 1.25rem 1.25rem; box-shadow: var(--shadow); }
+body.admin td form { max-width: none; background: none; border: 0; padding: 0; box-shadow: none; }
+
+/* The site styles narrow direct children of main (login, text pages); the admin uses the full width. */
+body.admin main > h1, body.admin main > h2, body.admin main > p, body.admin main > table, body.admin main > form {
+  max-width: none; margin-left: 0; margin-right: 0; padding-left: 0; padding-right: 0;
+}
+body.admin main > table { width: 100%; }
+body.admin main > p { max-width: 50rem; }
+body.admin main > form { max-width: none; padding: 1rem 1.25rem 1.25rem; }
+body.admin main > h1 { margin-top: 0; }
+
+.top-right { margin-left: auto; display: inline-flex; align-items: center; gap: 1rem; }
+body.admin .top .modes { background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .18); border-radius: 999px; padding: .15rem; box-shadow: none; }
+.top .modes button { color: #fff; opacity: .7; }
+.top .modes button:hover { opacity: 1; }
+.top .modes button[aria-current] { background: rgba(255, 255, 255, .22); color: #fff; opacity: 1; box-shadow: none; }

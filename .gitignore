@@ -1,0 +1,29 @@
+node_modules/
+.env
+.env.*
+!.env.example
+/data/
+/logs/
+*.log
+npm-debug.log*
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.idea/
+.vscode/
+.claude/settings.local.json
+.DS_Store
+Thumbs.db
+
+# Installed external modules are not committed (list and versions are in modules.lock).
+# A project's own module is added with the line !modules/<name>/
+modules/*
+!modules/auth/
+!modules/admin/
+
+# Installed themes are third-party and not part of the repository (list and commits are in themes.lock).
+themes/*
+!themes/default/
+
+# Written by deploy/install.sh on a server
+/.deploy
