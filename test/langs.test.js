@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import {
-  validatePack, readPackDir, installedCodes, listInstalled, listBundled, installBundled, installFromGithub, restoreFromLock,
+  validatePack, readPackDir, installedCodes, listInstalled, listBundled, installBundled, installFromGithub, restoreFromLock, refreshBundled,
   removePack, readLangLock, LangPackError,
 } from '../core/langs.js';
 import { loadConfig } from '../config.js';
@@ -183,6 +183,91 @@ test('removePack and restoreFromLock: a clean clone gets its languages back', as
     await assert.rejects(removePack(p.config, 'yy'), /not installed/);
     await assert.rejects(removePack(p.config, 'en'), /invalid language code/);
     await assert.rejects(removePack(p.config, '../xx'), /invalid language code/);
+  } finally { p.done(); }
+});
+
+const memLog = () => { const lines = []; return { lines, info: (m) => lines.push(['info', m]), error: (m) => lines.push(['error', m]) }; };
+const installedVersion = (p, code = 'xx') => JSON.parse(readFileSync(join(p.config.dirs.langs, code, 'pack.json'), 'utf8')).version;
+const installedMsg = (p, code = 'xx') => JSON.parse(readFileSync(join(p.config.dirs.langs, code, 'messages.json'), 'utf8'));
+
+test('refreshBundled: a newer shipped version replaces the installed shipped pack, an equal or older one does not', async () => {
+  const p = project();
+  try {
+    writePackDir(join(p.config.dirs.packs, 'xx'));
+    await installBundled(p.config, 'xx');
+    const log = memLog();
+    assert.deepEqual(await refreshBundled(p.config, { log }), [], 'same version: nothing to do');
+    assert.deepEqual(log.lines, []);
+
+    writePackDir(join(p.config.dirs.packs, 'xx'), { ...PACK, version: '1.1.0' }, { ...MSG, 'auth.login.submit': 'Go xx' });
+    assert.deepEqual(await refreshBundled(p.config, { log }), [{ code: 'xx', from: '1.0.0', to: '1.1.0' }]);
+    assert.equal(installedVersion(p), '1.1.0');
+    assert.equal(installedMsg(p)['auth.login.submit'], 'Go xx');
+    assert.equal(log.lines.length, 1);
+    assert.match(log.lines[0][1], /"xx" refreshed.*1\.0\.0 -> 1\.1\.0/);
+    assert.deepEqual(JSON.parse(readFileSync(join(p.config.dirs.langs, 'xx', 'pack.json'), 'utf8')).source, { type: 'bundled' });
+    assert.deepEqual(Object.keys((await readLangLock(p.root)).languages), ['xx'], 'the lock still lists the pack as shipped');
+
+    writePackDir(join(p.config.dirs.packs, 'xx'), { ...PACK, version: '1.0.5' }, MSG); // older than installed
+    assert.deepEqual(await refreshBundled(p.config, { log }), []);
+    assert.equal(installedVersion(p), '1.1.0');
+    assert.ok(!readdirSync(p.config.dirs.langs).some((n) => n.startsWith('.')), 'no temporary folders are left');
+  } finally { p.done(); }
+});
+
+test('refreshBundled: packs from GitHub, hand-made folders and packs not shipped any more are left alone', async () => {
+  const p = project();
+  try {
+    const git = fakeGit({ pack: { ...PACK, code: 'yy' }, messages: MSG });
+    await installFromGithub(p.config, 'https://github.com/a/lang-yy@v1.0.0', { deps: { git } });
+    writePackDir(join(p.config.dirs.packs, 'yy'), { ...PACK, code: 'yy', version: '9.0.0' }, { 'auth.login.title': 'shipped yy' }); // same code shipped, newer
+    writePackDir(join(p.config.dirs.langs, 'zz'), { ...PACK, code: 'zz' }); // no "source": a hand-made folder
+    writePackDir(join(p.config.dirs.packs, 'zz'), { ...PACK, code: 'zz', version: '9.0.0' });
+    writePackDir(join(p.config.dirs.packs, 'xx'));
+    await installBundled(p.config, 'xx');
+    rmSync(join(p.config.dirs.packs, 'xx'), { recursive: true }); // installed, no longer shipped
+    const log = memLog();
+    assert.deepEqual(await refreshBundled(p.config, { log }), []);
+    assert.deepEqual(log.lines, []);
+    assert.equal(installedVersion(p, 'yy'), '1.0.0');
+    assert.equal(installedMsg(p, 'yy')['auth.login.title'], 'Login xx');
+    assert.equal(installedVersion(p, 'zz'), '1.0.0');
+    assert.equal(installedVersion(p, 'xx'), '1.0.0');
+    assert.equal((await readLangLock(p.root)).languages.yy.type, 'github');
+  } finally { p.done(); }
+});
+
+test('refreshBundled: a broken shipped pack is logged, the old copy stays, other packs still refresh', async () => {
+  const p = project();
+  try {
+    for (const code of ['aa', 'bb']) { writePackDir(join(p.config.dirs.packs, code), { ...PACK, code }); await installBundled(p.config, code); }
+    writePackDir(join(p.config.dirs.packs, 'aa'), { ...PACK, code: 'aa', version: '2.0.0' }, { 'auth.login.title': '<b>markup</b>' }); // rejected by the validator
+    writePackDir(join(p.config.dirs.packs, 'bb'), { ...PACK, code: 'bb', version: '2.0.0' }, { 'auth.login.title': 'new bb' });
+    const log = memLog();
+    assert.deepEqual(await refreshBundled(p.config, { log }), [{ code: 'bb', from: '1.0.0', to: '2.0.0' }]);
+    assert.equal(installedVersion(p, 'aa'), '1.0.0');
+    assert.equal(installedMsg(p, 'aa')['auth.login.title'], 'Login xx');
+    assert.equal(installedVersion(p, 'bb'), '2.0.0');
+    const errors = log.lines.filter(([level]) => level === 'error');
+    assert.equal(errors.length, 1);
+    assert.match(errors[0][1], /"aa" was not refreshed.*1\.0\.0 stays.*markup/);
+    assert.ok(!readdirSync(p.config.dirs.langs).some((n) => n.startsWith('.')));
+  } finally { p.done(); }
+});
+
+test('setup.js install refreshes shipped packs that are older than packs/', async () => {
+  const p = await setupProject();
+  try {
+    let r = await run(p, ['lang', 'install', 'xx']);
+    assert.equal(r.code, 0, r.text);
+    r = await run(p, ['install', '--yes']);
+    assert.equal(r.code, 0, r.text);
+    assert.doesNotMatch(r.text, /refreshed/);
+    writePackDir(join(p.config.dirs.packs, 'xx'), { ...PACK, version: '1.2.0' }, { ...MSG, 'auth.login.submit': 'Go xx' });
+    r = await run(p, ['install', '--yes']);
+    assert.equal(r.code, 0, r.text);
+    assert.match(r.text, /Language pack "xx" refreshed from the shipped copy: 1\.0\.0 -> 1\.2\.0/);
+    assert.equal(installedVersion(p), '1.2.0');
   } finally { p.done(); }
 });
 

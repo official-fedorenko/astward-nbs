@@ -7,7 +7,7 @@ import { readFile, writeFile, mkdir, rename, rm, readdir, lstat } from 'node:fs/
 import { readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { satisfies, latestTag } from './semver.js';
+import { satisfies, latestTag, compareVersions, coreRelease } from './semver.js';
 import { parseSource } from './setup/lock.js';
 import { git as realGit } from './setup/git.js';
 
@@ -208,6 +208,30 @@ async function installBundledNow(config, code, { coreVersion, lock = true } = {}
   const meta = await writePack(config, pack, { type: 'bundled' });
   if (lock) await remember(config, code, { type: 'bundled' });
   return meta;
+}
+
+/**
+ * Brings installed packs that came from packs/ (source "bundled") up to the shipped version when packs/<code>/pack.json
+ * is newer (the template or a core update brought new keys). Packs from GitHub and hand-made folders are never touched.
+ * One failing pack is logged (log.error) and keeps its old copy; the others go on. Returns [{ code, from, to }].
+ */
+export const refreshBundled = (config, opts) => exclusive(() => refreshBundledNow(config, opts));
+async function refreshBundledNow(config, { coreVersion, log } = {}) {
+  const shipped = new Map((await listBundled(config)).map((p) => [p.code, p.version]));
+  const done = [];
+  for (const have of await listInstalled(config)) {
+    const want = shipped.get(have.code);
+    if (have.source.type !== 'bundled' || want === undefined) continue;
+    try {
+      if (compareVersions(coreRelease(want), coreRelease(have.version)) <= 0) continue;
+      await installBundledNow(config, have.code, { coreVersion, lock: false });
+      done.push({ code: have.code, from: have.version, to: want });
+      log?.info(`Language pack "${have.code}" refreshed from the shipped copy: ${have.version} -> ${want}`);
+    } catch (err) {
+      log?.error(`Language pack "${have.code}" was not refreshed (the installed ${have.version} stays): ${err.message}`);
+    }
+  }
+  return done;
 }
 
 /**
