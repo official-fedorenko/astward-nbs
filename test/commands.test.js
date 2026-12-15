@@ -356,3 +356,57 @@ test('install shows the URL, tag and SHA in the confirmation', async () => {
   assert.equal(await run(['install'], fakeDeps({})), 1);
   assert.match(text(), new RegExp(`reports  ${URL1}@v1\\.0\\.0  ${SHA}`));
 });
+
+// --- optional dependency warnings: shown by add and update in both directions, never blocking -------------------------
+const URL_AGENT = 'https://github.com/acme/agent';
+const named = (name, version, extra = {}) => ({ ...files(version, { name, ...extra }), 'migrations/sqlite/001_init.sql': `CREATE TABLE ${name}_item (id INTEGER PRIMARY KEY);` });
+const repo = (name, ...versions) => ({ head: SHA, headFiles: named(name, versions.at(-1)[0], versions.at(-1)[1]), tags: versions.map(([v, extra], i) => ({ name: `v${v}`, sha: String(i + 1).repeat(40), files: named(name, v, extra) })) });
+
+test('add: warns about an installed optional module with a version that does not fit, and still installs', async () => {
+  // direction 1: the new module lists an installed one as optional
+  const repos = { [URL_AGENT]: repo('agent', ['1.0.0']), [URL1]: repo('reports', ['1.0.0', { optional: { agent: '^2.0.0' } }]) };
+  assert.equal(await run(['add', URL_AGENT, '--yes'], fakeDeps(repos)), 0, text());
+  assert.doesNotMatch(text(), /Warning/);
+  lines.length = 0;
+  assert.equal(await run(['add', URL1, '--yes'], fakeDeps(repos)), 0, text());
+  assert.match(text(), /Warning: optional module "agent" 1\.0\.0 does not fit \^2\.0\.0; "reports" will treat it as absent/);
+  assert.ok(text().indexOf('Warning') < text().indexOf('installed'), 'the warning comes before the install result');
+  assert.ok(existsSync(join(root, 'modules', 'reports', 'module.json')));
+});
+
+test('add: warns when an installed module lists the new one as optional with a range it does not fit', async () => {
+  // direction 2: the installed module lists the new one
+  const repos = { [URL_AGENT]: repo('agent', ['1.0.0', { optional: { reports: '^2.0.0' } }]), [URL1]: repo('reports', ['1.0.0']) };
+  assert.equal(await run(['add', URL_AGENT, '--yes'], fakeDeps(repos)), 0, text());
+  lines.length = 0;
+  assert.equal(await run(['add', URL1, '--yes'], fakeDeps(repos)), 0, text());
+  assert.match(text(), /Warning: "agent" lists "reports" as optional \^2\.0\.0, but the version is 1\.0\.0; "agent" will treat it as absent/);
+  assert.equal((await readLock(root)).modules.reports.version, '1.0.0');
+});
+
+test('update: warns in both directions and still updates; the updated module is not compared with itself', async () => {
+  const repos = {
+    [URL_AGENT]: repo('agent', ['1.0.0', { optional: { reports: '^1.0.0' } }]),
+    [URL1]: repo('reports', ['1.0.0']),
+  };
+  assert.equal(await run(['add', URL_AGENT, '--yes'], fakeDeps(repos)), 0, text());
+  assert.equal(await run(['add', URL1, '--yes'], fakeDeps(repos)), 0, text());
+  assert.doesNotMatch(text(), /Warning/, 'fitting versions give no warning');
+
+  // direction 2: reports 2.0.0 no longer fits what the installed agent accepts
+  repos[URL1].tags.push({ name: 'v2.0.0', sha: SHA2, files: named('reports', '2.0.0') });
+  lines.length = 0;
+  assert.equal(await run(['update', 'reports', '--yes'], fakeDeps(repos)), 0, text());
+  assert.match(text(), /Warning: "agent" lists "reports" as optional \^1\.0\.0, but the version is 2\.0\.0/);
+  assert.match(text(), /"reports" updated to 2\.0\.0/);
+  assert.equal((await readLock(root)).modules.reports.version, '2.0.0');
+
+  // direction 1: the new agent lists reports as optional ^3.0.0, installed is 2.0.0
+  repos[URL_AGENT].tags.push({ name: 'v1.1.0', sha: SHA2, files: named('agent', '1.1.0', { optional: { reports: '^3.0.0' } }) });
+  lines.length = 0;
+  assert.equal(await run(['update', 'agent', '--yes'], fakeDeps(repos)), 0, text());
+  assert.match(text(), /Warning: optional module "reports" 2\.0\.0 does not fit \^3\.0\.0; "agent" will treat it as absent/);
+  assert.doesNotMatch(text(), /"agent" lists "agent"/);
+  assert.match(text(), /"agent" updated to 1\.1\.0/);
+  assert.equal((await readLock(root)).modules.agent.version, '1.1.0');
+});

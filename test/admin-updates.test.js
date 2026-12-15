@@ -194,3 +194,28 @@ test('a malformed token is just "not found"; restart without a supervisor is ref
   assert.equal(readFileSync(join(root, 'trust.json'), 'utf8'), before);
   for (const p of ['/admin/updates/trust', '/admin/trust']) assert.equal((await post(p, admin, { id: 'x', key: 'y' })).status, 404);
 });
+
+test('the review page lists optional-dependency warnings as escaped text, and the installation still goes ahead', async () => {
+  const admin = await login('admin');
+  // "reports" 1.1.0 is installed by the tests above; this package lists it as optional with a range it does not fit
+  const dir = join(work, 'src-extras');
+  const extra = {
+    'module.json': JSON.stringify({ name: 'extras', version: '1.0.0', core: '>=0.1.0 <1.0.0', db: ['sqlite'], optional: { reports: '^2.0.0' } }),
+    'index.js': 'export default async function register() {}\n',
+  };
+  for (const [rel, text] of Object.entries(extra)) { mkdirSync(dirname(join(dir, rel)), { recursive: true }); writeFileSync(join(dir, rel), text); }
+  const up = await upload(admin, await buildPackage({ dir, privateKey: KEYS.privateKey, signer: 'acme' }));
+  assert.equal(up.status, 200, up.text);
+  const token = tokenOf(up);
+  const review = await call(`/admin/updates/review/${token}`, { headers: { Cookie: admin } });
+  assert.equal(review.status, 200);
+  assert.match(review.text, /Warnings/);
+  assert.match(review.text, /optional module &quot;reports&quot; 1\.1\.0 does not fit \^2\.0\.0; &quot;extras&quot; will treat it as absent/);
+  assert.match(review.text, /action="\/admin\/updates\/install"/, 'the install button is still there');
+  assert.equal(flashKey(await post('/admin/updates/install', admin, { token })), 'update_installed');
+  assert.ok(existsSync(join(root, 'modules', 'extras', 'module.json')));
+
+  // a package that fits what "extras" accepts (^2.0.0) has no warnings section
+  const clean = await upload(admin, await pkg('2.0.0'));
+  assert.doesNotMatch((await call(`/admin/updates/review/${tokenOf(clean)}`, { headers: { Cookie: admin } })).text, /Warnings/);
+});
