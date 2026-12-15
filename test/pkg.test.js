@@ -450,3 +450,58 @@ test('pkg verify names the role problem: a core package from a key without core,
   assert.equal(await run(['pkg', 'verify', coreFile]), 1);
   assert.match(text(), /"hub" is a license key: it signs licenses only, never packages/);
 });
+
+// --- pkg trust add --license-only -------------------------------------------------------------------------
+
+const trustJson = () => JSON.parse(readFileSync(join(root, 'trust.json'), 'utf8'));
+
+test('pkg trust add --license-only writes the key and roles.license in one step, never core; list shows "licenses only"', async () => {
+  assert.equal(await run(['pkg', 'trust', 'add', 'hub', KEYS.publicKey, '--license-only', '--yes']), 0, text());
+  assert.deepEqual(trustJson(), { keys: { hub: KEYS.publicKey }, roles: { license: ['hub'] } });
+  assert.match(text(), /LICENSE key: it signs licenses only and is refused for every package/);
+  lines.length = 0;
+  await run(['pkg', 'trust', 'list']);
+  assert.match(text(), /hub .*licenses only/);
+});
+
+test('a key added with --license-only is refused for a module package by preview and install right away', async () => {
+  assert.equal(await run(['pkg', 'trust', 'add', 'hub', KEYS.publicKey, '--license-only', '--yes']), 0, text());
+  const file = join(work, 'by-hub.nbspkg');
+  writeFileSync(file, await build(src('mlic3', moduleFiles('1.0.0')), { signer: 'hub' }));
+  lines.length = 0;
+  assert.equal(await run(['pkg', 'install', file, '--yes']), 1);
+  assert.match(text(), /"hub" is a license key: it signs licenses only, never packages/);
+  assert.equal(await run(['pkg', 'verify', file]), 1);
+  assert.equal(existsSync(join(root, 'modules', 'reports')), false);
+});
+
+test('pkg trust add --license-only keeps the other keys and their roles', async () => {
+  assert.equal(await run(['pkg', 'trust', 'add', 'acme', OTHER.publicKey, '--yes']), 0, text());
+  assert.equal(await run(['pkg', 'trust', 'allow', 'acme', 'core', '--yes']), 0, text());
+  assert.equal(await run(['pkg', 'trust', 'add', 'hub', KEYS.publicKey, '--license-only', '--yes']), 0, text());
+  assert.deepEqual(trustJson(), { keys: { acme: OTHER.publicKey, hub: KEYS.publicKey }, roles: { core: ['acme'], license: ['hub'] } });
+});
+
+test('pkg trust add refuses an id that exists, with and without --license-only, and changes nothing', async () => {
+  assert.equal(await run(['pkg', 'trust', 'add', 'acme', KEYS.publicKey, '--yes']), 0, text());
+  const before = readFileSync(join(root, 'trust.json'), 'utf8');
+  for (const extra of [[], ['--license-only']]) {
+    lines.length = 0;
+    assert.notEqual(await run(['pkg', 'trust', 'add', 'acme', OTHER.publicKey, '--yes', ...extra]), 0);
+    assert.match(text(), /"acme" is already trusted/);
+    assert.equal(readFileSync(join(root, 'trust.json'), 'utf8'), before);
+  }
+});
+
+test('pkg trust add --license-only without --yes and without a terminal is refused and writes nothing', async () => {
+  assert.notEqual(await run(['pkg', 'trust', 'add', 'hub', KEYS.publicKey, '--license-only']), 0);
+  assert.match(text(), /Confirmation required/);
+  assert.equal(existsSync(join(root, 'trust.json')), false);
+});
+
+test('--license-only is refused with other pkg commands and with a bad key', async () => {
+  assert.notEqual(await run(['pkg', 'trust', 'allow', 'hub', 'license', '--license-only', '--yes']), 0);
+  assert.match(text(), /--license-only is only for/);
+  assert.notEqual(await run(['pkg', 'trust', 'add', 'hub', 'not-a-key', '--license-only', '--yes']), 0);
+  assert.equal(existsSync(join(root, 'trust.json')), false);
+});

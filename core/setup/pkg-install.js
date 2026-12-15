@@ -183,6 +183,7 @@ const PKG_HELP = `Usage:
   node setup.js pkg install <file> [--force] [--yes]                   install or upgrade a module from a package
   node setup.js pkg list                                               modules installed from packages
   node setup.js pkg trust list | add <id> <public key> | remove <id>   keys whose packages are accepted (${TRUST_FILE})
+  node setup.js pkg trust add <id> <public key> --license-only         add a key that signs licenses only, in one step (for the hub's key)
   node setup.js pkg trust allow|deny <id> core|license                 core: the key also replaces the core; license: the key issues licenses
                                                                        and, unless allowed for core too, signs no package at all`;
 
@@ -199,6 +200,7 @@ export async function cmdPkg(ctx, args) {
   const { out, config, flags } = ctx;
   const [sub, a1, a2] = args;
   try {
+    if (flags['license-only'] && !(sub === 'trust' && a1 === 'add')) throw new CommandError('--license-only is only for: pkg trust add <id> <public key> --license-only');
     if (sub === 'keygen' && a1 && !a2) {
       if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(a1)) throw new CommandError('The key id: lowercase letters, digits, dot, hyphen and underscore');
       const file = resolve(flags.out ?? `${a1}.key`);
@@ -284,6 +286,18 @@ export async function cmdPkg(ctx, args) {
         if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(a2)) throw new CommandError('The key id: lowercase letters, digits, dot, hyphen and underscore');
         if (keys.has(a2)) throw new CommandError(`The key "${a2}" is already trusted (remove it first to replace it)`);
         publicKeyFromString(args[3]);
+        if (flags['license-only']) {
+          // One writeTrust call: the key and its role land in the file together, so the key never exists without the role
+          // (between "add" and "allow license" it could sign module packages). It is never given the core role.
+          out(`"${a2}" will be a LICENSE key: it signs licenses only and is refused for every package (modules and core). Such a key may be kept on the hub.`);
+          if (!(await confirm(ctx, `Trust licenses signed by "${a2}"?`))) { out('Cancelled.'); return 1; }
+          keys.set(a2, args[3]);
+          const roles = await readTrustRoles(config.root);
+          roles.license.add(a2);
+          await writeTrust(config.root, keys, roles);
+          out(`License key "${a2}" added to ${TRUST_FILE} (licenses only).`);
+          return 0;
+        }
         out('A trusted key lets its owner install code on this server. Add only keys you got from the vendor in a way you trust.');
         if (!(await confirm(ctx, `Trust packages signed by "${a2}"?`))) { out('Cancelled.'); return 1; }
         keys.set(a2, args[3]);

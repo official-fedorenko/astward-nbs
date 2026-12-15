@@ -54,4 +54,4 @@ Data and sign-in are never blocked. A broken or untrusted license file is ignore
 
 - `node setup.js license sign <payload.json> --key <private key> --signer <id> [--out file]` (vendor side)
 - `node setup.js license install <file>`, `node setup.js license show` (client side); the admin page `/admin/license` does the same. A running server picks up a replaced file within a minute.
-- Keys: `node setup.js pkg keygen <id>`; the client adds the public key with `node setup.js pkg trust add <id> <key>`.
+- Keys: `node setup.js pkg keygen <id>`; the client adds the public key with `node setup.js pkg trust add <id> <key> --license-only` (one step: the key signs licenses only and no package; without the flag it is a module-package key).
