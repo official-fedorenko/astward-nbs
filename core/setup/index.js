@@ -1,6 +1,6 @@
 // setup.js commands. Currently: the setup wizard (no command). Other commands are added later.
 import { parseArgs } from 'node:util';
-import { createInterface } from 'node:readline/promises';
+import { createPrompter } from './prompt.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, ConfigError } from '../../config.js';
@@ -91,27 +91,12 @@ export async function main(argv, { root = ROOT, env = process.env, stdin = proce
   }
 
   const interactive = !flags.yes && !!stdin.isTTY && !!stdout.isTTY;
-  let rl;
+  let prompter;
   let ask;
   let prompt = async () => null; // without a dialog there are no questions: values come from the environment
   if (interactive) {
-    rl = createInterface({ input: stdin, output: stdout });
-    const closed = new Promise((_, reject) => rl.once('close', () => reject(new Error('Input interrupted'))));
-    closed.catch(() => {}); // the rejection is only handled inside race
-    ask = async (label, def) => (await Promise.race([rl.question(`${label} [${def}]: `), closed])).trim();
-    // Password input without echo: we print the prompt ourselves and suppress what readline prints.
-    rl.mute = false;
-    const origWrite = rl._writeToOutput?.bind(rl);
-    if (origWrite) rl._writeToOutput = (str) => { if (!rl.mute) origWrite(str); };
-    prompt = async (label, { hidden = false, def } = {}) => {
-      const text = def === undefined ? `${label}: ` : `${label} [${def}]: `;
-      if (hidden) { stdout.write(text); rl.mute = true; }
-      try {
-        const raw = await Promise.race([rl.question(hidden ? '' : text), closed]);
-        const answer = hidden ? raw.replace(/[\r\n]+$/, '') : raw.trim(); // do not trim the password: the login form does not trim it either
-        return answer === '' && def !== undefined ? def : answer;
-      } finally { if (hidden) { rl.mute = false; stdout.write('\n'); } }
-    };
+    prompter = createPrompter({ stdin, stdout });
+    ({ ask, prompt } = prompter);
   }
 
   let db;
@@ -177,6 +162,6 @@ export async function main(argv, { root = ROOT, env = process.env, stdin = proce
     return 1;
   } finally {
     await db?.close();
-    rl?.close();
+    prompter?.close();
   }
 }
