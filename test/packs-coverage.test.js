@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { compareDictionaries, checkModuleFolder, hasProblems, readShippedPacks } from './lib/packs-coverage.js';
+import { compareDictionaries, checkModuleFolder, hasProblems, readShippedPacks, shippedCodes } from './lib/packs-coverage.js';
 import { loadI18n } from '../core/i18n.js';
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), 'check-module-i18n.js');
@@ -44,6 +44,12 @@ test('compareDictionaries: keys that are not in the English dictionary fail', ()
 test('compareDictionaries: a key outside the module prefix fails', () => {
   const own = { 'demo.hello': 'Privet, {name}', 'demo.bye': 'Poka', 'other.x': 'x' };
   assert.deepEqual(kinds(compareDictionaries({ en, own, owner: 'demo' })), ['extra:other.x', 'prefix:other.x']);
+});
+
+test('compareDictionaries: English keys outside the module prefix fail (so the module author learns before load time)', () => {
+  const badEn = { 'demo.hello': 'Hello', 'hello': 'Hi' };
+  assert.deepEqual(kinds(compareDictionaries({ en: badEn, pack: { hello: 'Privet' }, own: { 'demo.hello': 'Privet' }, owner: 'demo' })), ['prefix:hello']);
+  assert.deepEqual(compareDictionaries({ en: badEn, pack: { hello: 'Privet', 'demo.hello': 'Privet' } }), [], 'no owner (the core dictionary): no prefix rule');
 });
 
 let dir;
@@ -124,6 +130,44 @@ test('CLI: exit 1 on a placeholder mismatch and on extra keys, and one bad folde
 test('CLI: usage error gives 2, a folder that does not exist gives 1', () => {
   assert.equal(run().status, 2);
   assert.equal(run(join(dir, 'nope')).status, 1);
+});
+
+test('shippedCodes: the folders of packs/ with a pack.json, sorted; other folders and files are ignored', () => {
+  const packsDir = join(dir, 'packs');
+  for (const code of ['lt', 'de']) { mkdirSync(join(packsDir, code), { recursive: true }); writeFileSync(join(packsDir, code, 'pack.json'), '{}'); }
+  mkdirSync(join(packsDir, 'junk'));
+  writeFileSync(join(packsDir, 'README.md'), 'x');
+  assert.deepEqual(shippedCodes(packsDir), ['de', 'lt']);
+  assert.deepEqual(shippedCodes(), ['lt', 'ru'], 'the real packs/ folder of the template');
+});
+
+test('checkModuleFolder: checks every shipped pack by default (a third pack needs no code change), explicit codes win', async () => {
+  const packsDir = join(dir, 'packs');
+  for (const code of ['ru', 'lt', 'de']) {
+    mkdirSync(join(packsDir, code), { recursive: true });
+    writeFileSync(join(packsDir, code, 'pack.json'), JSON.stringify({ code, title: code, version: '1.0.0' }));
+    writeFileSync(join(packsDir, code, 'messages.json'), '{}');
+  }
+  const codes = shippedCodes(packsDir);
+  assert.deepEqual(codes, ['de', 'lt', 'ru']);
+  const packs = await readShippedPacks(codes, packsDir);
+  const mod = makeModule('demo', { 'en.json': en, 'ru.json': ru, 'lt.json': lt });
+  const all = await checkModuleFolder(mod, { codes, packs });
+  assert.deepEqual(Object.keys(all.languages).sort(), ['de', 'lt', 'ru']);
+  assert.deepEqual(kinds(all.languages.de), ['missing:demo.bye', 'missing:demo.hello']);
+  assert.equal(hasProblems(all), true);
+  const some = await checkModuleFolder(mod, { codes: ['ru', 'lt'], packs });
+  assert.deepEqual(Object.keys(some.languages), ['ru', 'lt']);
+  assert.equal(hasProblems(some), false);
+  const byDefault = await checkModuleFolder(mod, { packs: await readShippedPacks() });
+  assert.deepEqual(Object.keys(byDefault.languages), shippedCodes());
+});
+
+test('CLI: reports a key without the module prefix in the English dictionary', () => {
+  const mod = makeModule('demo', { 'en.json': { 'demo.a': 'A', stray: 'S' }, 'ru.json': { 'demo.a': 'A', stray: 'S' }, 'lt.json': { 'demo.a': 'A', stray: 'S' } });
+  const r = run(mod);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /prefix stray/);
 });
 
 test('the shipped packs are readable by the checker', async () => {

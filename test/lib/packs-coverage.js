@@ -3,12 +3,18 @@
 // Pure Node, no runtime cost: used by test/packs-complete.test.js and by the CLI test/check-module-i18n.js (also for module
 // folders that are not installed in this project).
 import { readFile } from 'node:fs/promises';
+import { readdirSync, existsSync } from 'node:fs';
 import { join, basename, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPackDir } from '../../core/langs.js';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-export const DEFAULT_CODES = ['ru', 'lt'];
+export const PACKS_DIR = join(ROOT, 'packs');
+
+/** The language codes of the shipped packs: the folders of packs/ that have a pack.json (sorted). */
+export function shippedCodes(packsDir = PACKS_DIR) {
+  return readdirSync(packsDir).filter((n) => existsSync(join(packsDir, n, 'pack.json'))).sort();
+}
 
 export const placeholders = (text) => [...text.matchAll(/\{([A-Za-z0-9_]+)\}/g)].map((m) => m[1]).sort();
 const samePlaceholders = (a, b) => placeholders(a).join() === placeholders(b).join();
@@ -25,8 +31,8 @@ export async function readDictionary(file) {
   return data;
 }
 
-/** The messages of the shipped packs: { ru: {...}, lt: {...} } (validated by readPackDir). */
-export async function readShippedPacks(codes = DEFAULT_CODES, packsDir = join(ROOT, 'packs')) {
+/** The messages of the shipped packs: { ru: {...}, lt: {...} } (validated by readPackDir). codes defaults to every shipped pack. */
+export async function readShippedPacks(codes = shippedCodes(), packsDir = PACKS_DIR) {
   const packs = {};
   for (const code of codes) packs[code] = (await readPackDir(join(packsDir, code), { expectCode: code })).messages;
   return packs;
@@ -35,15 +41,16 @@ export async function readShippedPacks(codes = DEFAULT_CODES, packsDir = join(RO
 /**
  * Compares one English dictionary with the translations of one language. Arguments: en (required), pack (messages of the
  * language pack or undefined), own (the module's own i18n/<code>.json or undefined), owner (module name: when given, keys
- * must start with "<owner>."). Returns problems [{ kind, key, message }]:
+ * must start with "<owner>.", in both dictionaries). Returns problems [{ kind, key, message }]:
  *   missing      the key is in neither the pack nor the module's own dictionary
  *   placeholders a translation (in the pack or in the own dictionary, whichever has it) differs in {placeholders}
  *   extra        the own dictionary has a key that the English one lacks
- *   prefix       a key of the own dictionary does not start with "<owner>."
+ *   prefix       a key of the English or of the own dictionary does not start with "<owner>."
  */
 export function compareDictionaries({ en, pack, own, owner }) {
   const problems = [];
   for (const [key, text] of Object.entries(en)) {
+    if (owner && !key.startsWith(`${owner}.`)) problems.push({ kind: 'prefix', key, message: `English key must start with "${owner}."` });
     const sources = [['pack', pack], ['module dictionary', own]].filter(([, dict]) => dict && typeof dict[key] === 'string');
     if (!sources.length) { problems.push({ kind: 'missing', key, message: 'no translation' }); continue; }
     for (const [label, dict] of sources) {
@@ -60,11 +67,11 @@ export function compareDictionaries({ en, pack, own, owner }) {
 }
 
 /**
- * Checks one module folder (it may live anywhere: the folder need not be installed). Options: codes (languages to check),
- * packs ({code: messages}; read from the shipped packs when omitted). Returns { name, hasEnglish, languages: {code: problems[]} }.
+ * Checks one module folder (it may live anywhere: the folder need not be installed). Options: codes (languages to check;
+ * default: every shipped pack), packs ({code: messages}; read from the shipped packs when omitted). Returns { name, hasEnglish, languages: {code: problems[]} }.
  * A dictionary that cannot be read is reported as one problem of kind "invalid" for the language.
  */
-export async function checkModuleFolder(dir, { codes = DEFAULT_CODES, packs } = {}) {
+export async function checkModuleFolder(dir, { codes = shippedCodes(), packs } = {}) {
   const folder = resolve(dir);
   let name = basename(folder);
   const manifest = await readDictionaryLike(join(folder, 'module.json'));
