@@ -1,16 +1,15 @@
+<div class="side-nav">
+{{#each adminNav}}
+<details class="nav-section"{{#if open}} open="open"{{/if}}>
+<summary>{{title}}</summary>
 <ul class="menu">
-<li><a href="/admin">{{t 'admin.nav.users'}}</a></li>
-<li><a href="/admin/log">{{t 'admin.nav.log'}}</a></li>
-<li><a href="/admin/modules">{{t 'admin.nav.modules'}}</a></li>
-<li><a href="/admin/languages">{{t 'admin.nav.languages'}}</a></li>
-<li><a href="/admin/themes">{{t 'admin.nav.themes'}}</a></li>
-<li><a href="/admin/updates">{{t 'admin.nav.updates'}}</a></li>
-<li><a href="/admin/license">{{t 'admin.nav.license'}}</a></li>
-<li><a href="/admin/hub">{{t 'admin.nav.hub'}}</a></li>
-{{#each extraLinks}}
-<li><a href="{{href}}">{{label}}</a></li>
+{{#each links}}
+<li><a href="{{href}}"{{#if current}} aria-current="page"{{/if}}>{{label}}</a></li>
 {{/each}}
 </ul>
+</details>
+{{/each}}
+</div>
 <div class="side-foot">
 {{#if hasUiLangs}}
 <form method="post" action="/admin/lang" class="side-langs"><input type="hidden" name="next" value="{{here}}">{{#each uiLangs}}<button type="submit" name="lang" value="{{code}}"{{#if current}} aria-current="true" disabled="disabled"{{/if}}>{{code}}</button> {{/each}}</form>

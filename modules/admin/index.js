@@ -18,6 +18,18 @@ export default async function register(app) {
   const { db, router } = app;
   const opts = { lang: false, roles: ['admin'], area: 'admin' };
 
+  // The admin pages in the menu; sections are listed in core/admin-nav.js (other modules add theirs with app.adminLinks).
+  app.addBuiltinAdminLinks([
+    { href: '/admin', key: 'admin.nav.users', section: 'people' },
+    { href: '/admin/log', key: 'admin.nav.log', section: 'system' },
+    { href: '/admin/modules', key: 'admin.nav.modules', section: 'system' },
+    { href: '/admin/updates', key: 'admin.nav.updates', section: 'system' },
+    { href: '/admin/license', key: 'admin.nav.license', section: 'system' },
+    { href: '/admin/hub', key: 'admin.nav.hub', section: 'system' },
+    { href: '/admin/themes', key: 'admin.nav.themes', section: 'appearance' },
+    { href: '/admin/languages', key: 'admin.nav.languages', section: 'appearance' },
+  ]);
+
   const render = (req, res, view, data = {}) => {
     return app.render(req, res, view, {
       title: app.t(req.lang, `admin.${view.split('/')[1]}.title`),
@@ -26,8 +38,6 @@ export default async function register(app) {
       uiLangs: app.config.langs.map((c) => ({ code: c, current: c === req.lang })),
       hasUiLangs: app.config.langs.length > 1,
       here: req.path,
-      // Links added by other modules (app.adminLinks): { href, key } with a dictionary key.
-      extraLinks: app.adminLinks.map((l) => ({ href: l.href, label: app.t(req.lang, l.key) })),
       ...data,
     });
   };

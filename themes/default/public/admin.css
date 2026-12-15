@@ -14,6 +14,16 @@ body.admin main.wrap { padding-top: 1.25rem; padding-bottom: 3rem; }
 .shell { display: flex; align-items: flex-start; flex: 1; width: 100%; }
 .side { position: sticky; top: 2.9rem; flex: 0 0 15rem; width: 15rem; height: calc(100vh - 2.9rem); display: flex; flex-direction: column; justify-content: space-between; gap: 1rem; padding: 1rem .75rem; background: var(--card); border-right: 1px solid var(--line); overflow-y: auto; transition: margin-left .22s ease, visibility .22s; }
 body.nav-closed .side { margin-left: -15rem; visibility: hidden; }
+/* Sections of the menu: a heading (the summary of a <details>, no script) and its links; the section of the current page is open. */
+.side-nav { display: flex; flex-direction: column; gap: .5rem; }
+.nav-section > summary { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .35rem .8rem; border-radius: var(--radius-s); cursor: pointer; list-style: none; color: var(--muted, var(--fg)); font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; user-select: none; }
+.nav-section > summary::-webkit-details-marker { display: none; }
+.nav-section > summary::after { content: ""; width: .4rem; height: .4rem; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform .15s ease; }
+.nav-section[open] > summary::after { transform: rotate(45deg); }
+.nav-section > summary:hover { background: var(--soft); }
+.nav-section > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.nav-section > .menu { margin-top: .1rem; }
+@media (prefers-reduced-motion: reduce) { .nav-section > summary::after { transition: none; } }
 .side .menu { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .15rem; }
 .side .menu a { display: block; padding: .5rem .8rem; border-radius: var(--radius-s); color: var(--fg); text-decoration: none; font-weight: 550; font-size: .95rem; }
 .side .menu a:hover { background: var(--soft); }

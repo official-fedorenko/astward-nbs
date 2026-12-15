@@ -29,13 +29,6 @@
 <script>
 (function () {
   var body = document.body;
-  var path = location.pathname.replace(/\/$/, '') || '/';
-  var best = null;
-  document.querySelectorAll('#side .menu a').forEach(function (a) {
-    var h = a.getAttribute('href');
-    if ((path === h || (h !== '/admin' && path.indexOf(h + '/') === 0)) && (!best || h.length > best.getAttribute('href').length)) best = a;
-  });
-  if (best) best.setAttribute('aria-current', 'page');
   function toggle() {
     var closed = body.classList.toggle('nav-closed');
     try { localStorage.setItem('admin-nav', closed ? 'closed' : 'open'); } catch (e) {}
