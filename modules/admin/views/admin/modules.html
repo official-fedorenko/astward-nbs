@@ -15,3 +15,17 @@
 </tr>
 {{/each}}
 </table>
+<h2>{{t 'admin.deps.title'}}</h2>
+<p>{{t 'admin.deps.intro'}}</p>
+<table class="deps">
+<tr><th>{{t 'admin.col.module'}}</th><th>{{t 'admin.deps.col_provides'}}</th><th>{{t 'admin.deps.col_requires'}}</th><th>{{t 'admin.deps.col_optional'}}</th><th>{{t 'admin.deps.col_used_by'}}</th></tr>
+{{#each graph}}
+<tr>
+<td>{{name}}</td>
+<td>{{#if hasProvides}}<ul>{{#each provides}}<li>{{name}}</li>{{/each}}</ul>{{else}}{{#if declared}}{{t 'admin.deps.none'}}{{else}}{{t 'admin.deps.undeclared'}}{{/if}}{{/if}}</td>
+<td>{{#if hasRequires}}<ul>{{#each requires}}<li>{{name}} {{range}}: {{note}}</li>{{/each}}</ul>{{else}}{{t 'admin.deps.none'}}{{/if}}</td>
+<td>{{#if hasOptional}}<ul>{{#each optional}}<li>{{name}} {{range}}: {{note}}</li>{{/each}}</ul>{{else}}{{t 'admin.deps.none'}}{{/if}}</td>
+<td>{{#if hasUsedBy}}<ul>{{#each usedBy}}<li>{{name}} ({{kind}})</li>{{/each}}</ul>{{else}}{{t 'admin.deps.none'}}{{/if}}</td>
+</tr>
+{{/each}}
+</table>

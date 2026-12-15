@@ -4,7 +4,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createServiceRegistry } from './services.js';
+import { createServiceRegistry, SERVICE_NAME_RE } from './services.js';
 import { satisfies, validateRange, parseVersion, coreRelease } from './semver.js';
 import { runMigrations } from './db/migrate.js';
 
@@ -13,7 +13,8 @@ const NPM_NAME_RE = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
 // npm package versions: only ranges like ^1.2.3, >=1 <2, 1.x. Sources (git, URL, file:, aliases) are forbidden.
 // A digit or * is required: "latest" and "next" are floating versions.
 const NPM_RANGE_RE = /^(?=.*[0-9*])[0-9A-Za-z.^~<>=*|\s-]{1,100}$/;
-const KEYS = new Set(['name', 'version', 'core', 'db', 'requires', 'optional', 'npm', 'entry', 'setup', 'commands', 'license']);
+const KEYS = new Set(['name', 'version', 'core', 'db', 'requires', 'optional', 'provides', 'npm', 'entry', 'setup', 'commands', 'license']);
+const MAX_PROVIDES = 50;
 const MAX_MANIFEST_BYTES = 100 * 1024;
 const REGISTER_TIMEOUT_MS = 30_000; // how long we wait for one module to load (import and register)
 
@@ -66,6 +67,23 @@ export function validateManifest(raw, folder) {
     for (const dep of Object.keys(optional)) if (Object.hasOwn(requires, dep)) problems.push(`optional.${dep}: already in "requires" (a module is either required or optional)`);
   }
 
+  // provides: the services the module offers with app.provide(). Absent = not declared (deprecated, see core/services.js).
+  if (raw.provides !== undefined) {
+    if (!Array.isArray(raw.provides)) problems.push('provides: an array of service names');
+    else if (raw.name === 'core') problems.push('provides: the name "core" is reserved for core services; a module named core cannot provide any');
+    else {
+      if (raw.provides.length > MAX_PROVIDES) problems.push(`provides: at most ${MAX_PROVIDES} names`);
+      const seen = new Set();
+      for (const svc of raw.provides.slice(0, MAX_PROVIDES)) {
+        const shown = JSON.stringify(typeof svc === 'string' ? svc.slice(0, 50) : svc);
+        if (typeof svc !== 'string' || svc.length > 100 || !SERVICE_NAME_RE.test(svc)) problems.push(`provides: bad service name ${shown}: dotted lowercase words, like "files.storage"`);
+        else if (svc !== raw.name && !svc.startsWith(`${raw.name}.`)) problems.push(`provides: "${svc}" must be "${raw.name}" or start with "${raw.name}."`);
+        else if (seen.has(svc)) problems.push(`provides: "${svc}" is listed twice`);
+        else seen.add(svc);
+      }
+    }
+  }
+
   const npm = raw.npm ?? {};
   if (!isPlainObject(npm)) problems.push('npm: an object "package: range"');
   else {
@@ -99,6 +117,7 @@ export function validateManifest(raw, folder) {
     db: Object.freeze([...db]),
     requires: Object.freeze({ ...requires }),
     optional: Object.freeze({ ...optional }),
+    provides: Array.isArray(raw.provides) ? Object.freeze([...raw.provides]) : undefined, // undefined = not declared
     npm: Object.freeze({ ...npm }),
     entry,
     setup: raw.setup,
@@ -240,7 +259,7 @@ const registries = new WeakMap(); // app -> service registry (hidden from module
  * and applied to the real app only after a successful load; services given with provide() are
  * pending in the same way (see core/services.js). Subscriptions to app.events cannot
  * be rolled back: a module must make them at the end of register(), when failures are no longer possible.
- * The result fills app.modules (the same object): { loaded: [names], skipped: [{name, reason}], manifests }.
+ * The result fills app.modules (the same object): { loaded: [names], skipped: [{name, reason}], dropped: optional edges that close a cycle (see sortByDependencies), manifests }.
  */
 export async function loadModules(app, { dir, coreVersion, registerTimeout = REGISTER_TIMEOUT_MS }) {
   const { log } = app;
@@ -323,7 +342,11 @@ export async function loadModules(app, { dir, coreVersion, registerTimeout = REG
 
       const entryPath = join(moduleDir, manifest.entry);
       const scoped = app.router.scoped(name);
-      const services = registry.scoped(name, manifest.requires, optionalUsable);
+      const services = registry.scoped(name, manifest.requires, optionalUsable, {
+        provides: manifest.provides,
+        declaredBy: (owner) => manifests.get(owner)?.manifest.provides,
+        warn: (message) => log.warn(message),
+      });
       let settled = false; // register() completed successfully
       let abandoned = false; // loading failed or did not finish in time
       const deferred = [];
@@ -347,6 +370,8 @@ export async function loadModules(app, { dir, coreVersion, registerTimeout = REG
             const imported = await import(pathToFileURL(entryPath).href);
             if (typeof imported.default !== 'function') throw new Error(`${manifest.entry}: no export default function register(app)`);
             await imported.default(moduleApp);
+            const unprovided = services.unprovided();
+            if (unprovided.length) log.warn(`Module "${name}" declares in "provides" but did not provide: ${unprovided.join(', ')}; its consumers see these services as absent`);
             scoped.commit();
             services.commit();
           })(),
@@ -374,7 +399,7 @@ export async function loadModules(app, { dir, coreVersion, registerTimeout = REG
   }
 
   app.modules ??= {};
-  Object.assign(app.modules, { loaded, skipped, manifests: new Map([...manifests].map(([n, v]) => [n, v.manifest])) });
+  Object.assign(app.modules, { loaded, skipped, dropped, manifests: new Map([...manifests].map(([n, v]) => [n, v.manifest])) });
   return app.modules;
 }
 

@@ -157,6 +157,21 @@ test('log and modules: status, admin protection, dependencies', async () => {
   assert.equal(withMsg(await post('/admin/modules/..%2Fx/toggle', alice, { enabled: '0' })), '/admin/modules?msg=protected');
 });
 
+test('modules page shows the dependency graph, escaped, in the admin language', async () => {
+  const alice = await login('alice');
+  const r = await call('/admin/modules', { headers: { Cookie: alice } });
+  assert.equal(r.status, 200);
+  assert.match(r.text, /Module dependencies/);
+  const graph = r.text.slice(r.text.indexOf('<table class="deps">'));
+  const row = graph.match(/<tr>\s*<td>admin<\/td>\s*<td>[\s\S]*?<\/tr>/)[0]; // the "admin" row of the graph table
+  assert.match(row, /auth &gt;=0\.1\.0 &lt;1\.0\.0: present, version 0\.1\.0/);
+  assert.doesNotMatch(row, /<1\.0\.0/);
+  const auth = graph.match(/<tr>\s*<td>auth<\/td>\s*<td>[\s\S]*?<\/tr>/g).find((x) => /<ul>/.test(x));
+  assert.match(auth, /admin \(requires\)/); // "used by"
+  const ru = await call('/admin/modules', { headers: { Cookie: `${alice}; lang=ru` } });
+  assert.match(ru.text, /Зависимости модулей/);
+});
+
 test('an old ?msg= address shows nothing; a forged flash cookie shows nothing', async () => {
   const alice = await login('alice');
   const r = await call('/admin/modules?msg=%3Cscript%3E&err=%3Cscript%3E', { headers: { Cookie: alice } });

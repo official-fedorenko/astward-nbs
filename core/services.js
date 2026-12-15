@@ -4,6 +4,9 @@
 // lists in `requires`, of a module it lists in `optional` (only with { optional: true }, and undefined when that module
 // is absent for it), and of the core ("core.*"), so the provider is always registered first.
 // Services provided by a module become visible only when its register() succeeds (like routes).
+// Declarations: a module lists the services it offers in the `provides` field of module.json. When the field is there,
+// provide() refuses a name that is not listed; a module without the field still works (deprecated: one warning, required
+// from core 1.0). A consumer's service() refuses a name that its owner's manifest does not declare.
 
 export const SERVICE_NAME_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
 const CORE = 'core';
@@ -26,10 +29,13 @@ export function createServiceRegistry() {
    * pending set first, then in the committed ones. optional: { module: usable }, the modules the consumer lists in
    * `optional`; usable is false when the module is disabled, incompatible or dropped by the cycle rule
    * (a skipped one has no committed services anyway). commit() publishes, abandon() drops the pending set.
+   * decl: { provides: the module's own `provides` array or undefined (not declared), declaredBy(owner): the `provides` array
+   * of another module's manifest or undefined (not installed or not declared), warn(message) }.
    */
-  function scoped(moduleName, requires = {}, optional = {}) {
+  function scoped(moduleName, requires = {}, optional = {}, decl = {}) {
     const pending = new Map();
     let state = 'open'; // open -> committed | abandoned
+    let warnedUndeclared = false;
 
     function provide(name, value) {
       checkName(name);
@@ -39,6 +45,12 @@ export function createServiceRegistry() {
         throw new Error(`Module "${moduleName}" cannot provide "${name}": the name must start with "${moduleName}"`);
       }
       if (value === undefined || value === null) throw new Error(`Service "${name}": the value is missing`);
+      if (decl.provides) {
+        if (!decl.provides.includes(name)) throw new Error(`Module "${moduleName}" provides "${name}" but does not declare it: add it to "provides" in module.json`);
+      } else if (!warnedUndeclared) {
+        warnedUndeclared = true;
+        decl.warn?.(`Module "${moduleName}" provides services without declaring them: add "provides": [...] to module.json (required from core 1.0)`);
+      }
       if (committed.has(name) || pending.has(name)) throw new Error(`Service "${name}" is already provided`);
       pending.set(name, value);
     }
@@ -54,7 +66,13 @@ export function createServiceRegistry() {
         if (opts?.optional !== true) {
           throw new Error(`Module "${moduleName}" lists "${owner}" in "optional": use app.service("${name}", { optional: true }) and handle its absence`);
         }
-        if (!optional[owner]) return undefined;
+      }
+      if (owner !== moduleName && owner !== CORE) {
+        const declared = decl.declaredBy?.(owner);
+        if (declared && !declared.includes(name)) {
+          throw new Error(`Module "${moduleName}" cannot use service "${name}": module "${owner}" does not declare it in "provides" in its module.json`);
+        }
+        if (isOptionalOwner && !optional[owner]) return undefined;
       }
       if (pending.has(name)) return pending.get(name);
       if (committed.has(name)) return committed.get(name);
@@ -65,6 +83,10 @@ export function createServiceRegistry() {
     return {
       provide,
       service,
+      /** Declared names that register() did not provide (call after register() and before commit()). */
+      unprovided() {
+        return decl.provides ? decl.provides.filter((n) => !pending.has(n) && !committed.has(n)) : [];
+      },
       commit() {
         if (state !== 'open') return;
         state = 'committed';
