@@ -13,8 +13,13 @@ const NPM_NAME_RE = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
 // npm package versions: only ranges like ^1.2.3, >=1 <2, 1.x. Sources (git, URL, file:, aliases) are forbidden.
 // A digit or * is required: "latest" and "next" are floating versions.
 const NPM_RANGE_RE = /^(?=.*[0-9*])[0-9A-Za-z.^~<>=*|\s-]{1,100}$/;
-const KEYS = new Set(['name', 'version', 'core', 'db', 'requires', 'optional', 'provides', 'npm', 'entry', 'setup', 'commands', 'license']);
+const KEYS = new Set(['name', 'version', 'core', 'db', 'requires', 'optional', 'provides', 'files', 'npm', 'entry', 'setup', 'commands', 'license']);
 const MAX_PROVIDES = 50;
+const MAX_FILES = 100;
+// "files" entries follow the path rules of a package (checkPackagePath in pkg.js): same segment characters, no leading dot, depth <= 10.
+const FILES_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const FILES_RESERVED_RE = /^(?:con|prn|aux|nul|com\d|lpt\d)$/i;
+const FILES_MAX_DEPTH = 10;
 const MAX_MANIFEST_BYTES = 100 * 1024;
 const REGISTER_TIMEOUT_MS = 30_000; // how long we wait for one module to load (import and register)
 
@@ -33,6 +38,26 @@ function isSafeModulePath(p) {
   if (typeof p !== 'string' || !p || p.length > 200 || isAbsolute(p) || /[\\:\0]/.test(p)) return false;
   const parts = p.split('/');
   return parts.every((s) => s && s !== '.' && s !== '..') && /\.m?js$/.test(p);
+}
+
+/** Why a "files" entry is not allowed, or null. */
+function filesPathProblem(p) {
+  if (typeof p !== 'string' || !p) return 'a non-empty string is expected';
+  if (p.length > 200) return 'the path is too long';
+  if (p.includes('\\')) return 'use forward slashes';
+  if (p.startsWith('/') || /^[A-Za-z]:/.test(p)) return 'the path must be relative to the module folder';
+  const parts = p.split('/');
+  if (parts.length > FILES_MAX_DEPTH) return `the path is deeper than ${FILES_MAX_DEPTH} levels`;
+  for (const seg of parts) {
+    if (!seg) return 'empty segment (no leading, trailing or double slash)';
+    if (seg === '.' || seg === '..') return 'no "." or ".." segments';
+    if (seg.startsWith('.')) return 'no segment may start with a dot (dotfiles are never packed)';
+    if (!FILES_SEGMENT_RE.test(seg) || seg.endsWith('.')) return 'a segment may have only Latin letters, digits, dot, hyphen and underscore';
+    if (FILES_RESERVED_RE.test(seg.split('.')[0])) return `"${seg}" is a reserved name in Windows`;
+    if (seg === 'node_modules') return 'node_modules is never packed (npm packages are installed from module.json)';
+  }
+  if (parts.length === 1 && (p === 'package.json' || p === 'package-lock.json')) return `${p} is never packed (npm packages are listed in module.json)`;
+  return null;
 }
 
 /** Checks the contents of module.json and returns a normalized (frozen) manifest. */
@@ -84,6 +109,22 @@ export function validateManifest(raw, folder) {
     }
   }
 
+  // files: what a signed package of the module ships (see buildPackage in pkg.js). Only packages use it: "setup.js add" (git) ignores it.
+  if (raw.files !== undefined) {
+    if (!Array.isArray(raw.files)) problems.push('files: an array of relative paths (files or folders)');
+    else {
+      if (raw.files.length > MAX_FILES) problems.push(`files: at most ${MAX_FILES} entries`);
+      const seen = new Set();
+      for (const p of raw.files.slice(0, MAX_FILES)) {
+        const why = filesPathProblem(p);
+        const shown = JSON.stringify(typeof p === 'string' ? p.slice(0, 50) : p);
+        if (why) problems.push(`files: ${shown}: ${why}`);
+        else if (seen.has(p.toLowerCase())) problems.push(`files: ${shown} is listed twice (paths differing only by letter case are the same file on Windows)`);
+        else seen.add(p.toLowerCase());
+      }
+    }
+  }
+
   const npm = raw.npm ?? {};
   if (!isPlainObject(npm)) problems.push('npm: an object "package: range"');
   else {
@@ -118,6 +159,7 @@ export function validateManifest(raw, folder) {
     requires: Object.freeze({ ...requires }),
     optional: Object.freeze({ ...optional }),
     provides: Array.isArray(raw.provides) ? Object.freeze([...raw.provides]) : undefined, // undefined = not declared
+    files: Array.isArray(raw.files) ? Object.freeze([...raw.files]) : undefined, // undefined = a package ships everything except dotfiles and node_modules
     npm: Object.freeze({ ...npm }),
     entry,
     setup: raw.setup,

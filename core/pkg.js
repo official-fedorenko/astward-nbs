@@ -164,10 +164,26 @@ export async function writeTrust(root, keys, roles) {
 
 // --- building ----------------------------------------------------------------------------------------
 
-async function collectFiles(dir) {
+/**
+ * The files of a folder to pack. Without `only` everything except dotfiles, node_modules and the root package.json files.
+ * With `only` (the "files" list of module.json): just those paths (files or folders, relative to dir), each of which must exist;
+ * the same rules (dotfiles, node_modules, symlinks, size limits) apply inside the listed folders.
+ */
+async function collectFiles(dir, only) {
   const out = [];
   const seen = new Set();
   let total = 0;
+  function addFile(rel, abs, st) {
+    checkPackagePath(rel);
+    if (out.some((f) => f.path === rel)) return; // listed twice through overlapping entries ("lib" and "lib/a.js")
+    if (seen.has(rel.toLowerCase())) fail(`${rel}: another file differs from it only by letter case`);
+    seen.add(rel.toLowerCase());
+    if (st.size > LIMITS.fileBytes) fail(`${rel}: the file is larger than ${LIMITS.fileBytes / 1024 / 1024} MB`);
+    total += st.size;
+    if (total > LIMITS.totalBytes) fail('the module is too large');
+    if (out.length + 1 > LIMITS.files) fail(`the module has more than ${LIMITS.files} files`);
+    out.push({ path: rel, abs });
+  }
   async function walk(abs, rel, depth) {
     for (const name of (await readdir(abs)).sort()) {
       if (name.startsWith('.') || (depth === 1 && SKIP.has(name)) || (name === 'node_modules')) continue;
@@ -178,18 +194,35 @@ async function collectFiles(dir) {
       if (st.isSymbolicLink()) fail(`${childRel}: symbolic links cannot be packed`);
       if (st.isDirectory()) { await walk(childAbs, childRel, depth + 1); continue; }
       if (!st.isFile()) fail(`${childRel}: only regular files can be packed`);
-      if (seen.has(childRel.toLowerCase())) fail(`${childRel}: another file differs from it only by letter case`);
-      seen.add(childRel.toLowerCase());
-      if (st.size > LIMITS.fileBytes) fail(`${childRel}: the file is larger than ${LIMITS.fileBytes / 1024 / 1024} MB`);
-      total += st.size;
-      if (total > LIMITS.totalBytes) fail('the module is too large');
-      if (out.length + 1 > LIMITS.files) fail(`the module has more than ${LIMITS.files} files`);
-      out.push({ path: childRel, abs: childAbs });
+      addFile(childRel, childAbs, st);
     }
   }
-  await walk(dir, '', 1);
+  if (!only) { await walk(dir, '', 1); return out; }
+
+  // Overlapping entries ("lib" and "lib/a.js") pack a file once; the order of the list does not matter.
+  const roots = [...new Set(['module.json', ...only])].sort();
+  for (const root of roots) {
+    let abs = dir;
+    let rel = '';
+    for (const seg of root.split('/')) {
+      // an exact-name lookup, so that "Lib" does not quietly match "lib" on a case-insensitive disk
+      if (!(await readdir(abs)).includes(seg)) fail(`files: "${root}" does not exist in the module folder`);
+      abs = join(abs, seg);
+      rel = rel ? `${rel}/${seg}` : seg;
+      const st = await lstat(abs);
+      if (st.isSymbolicLink()) fail(`${rel}: symbolic links cannot be packed`);
+      if (rel === root) {
+        if (st.isDirectory()) await walk(abs, rel, root.split('/').length + 1);
+        else if (st.isFile()) addFile(rel, abs, st);
+        else fail(`${rel}: only regular files can be packed`);
+      } else if (!st.isDirectory()) fail(`files: "${root}" does not exist in the module folder (${rel} is a file)`);
+    }
+  }
   return out;
 }
+
+/** Does the whitelist cover a path (a listed file, or a file inside a listed folder)? module.json is always covered. */
+const listed = (only, path) => path === 'module.json' || only.some((p) => path === p || path.startsWith(`${p}/`));
 
 /** Packs a module folder (it must contain a valid module.json) and signs it. Returns the package as a Buffer. */
 export async function buildPackage({ dir, privateKey, signer, created = new Date().toISOString() }) {
@@ -198,7 +231,14 @@ export async function buildPackage({ dir, privateKey, signer, created = new Date
   try { raw = await readManifestJson(dir, { missing: `${dir}: module.json is missing`, invalid: (e) => `module.json: ${e.message}` }); } catch (e) { return fail(e.message); }
   let module;
   try { module = validateManifest(raw, isObject(raw) ? raw.name : undefined); } catch (e) { return fail(e.message); }
-  const found = await collectFiles(dir);
+  if (module.files) {
+    // Entry points must be shipped; otherwise the package installs but the module cannot start.
+    const needed = [['entry', module.entry], ...(module.setup ? [['setup', module.setup]] : []), ...Object.entries(module.commands).map(([cmd, p]) => [`commands.${cmd}`, p])];
+    for (const [what, path] of needed) {
+      if (!listed(module.files, path)) fail(`module.json: ${what} "${path}" is not covered by "files" (list the file or its folder)`);
+    }
+  }
+  const found = await collectFiles(dir, module.files);
   if (!found.some((f) => f.path === 'module.json')) fail('module.json is missing');
   const files = [];
   const chunks = [];
