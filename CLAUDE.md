@@ -127,6 +127,7 @@ The `module.json` file in the module folder. Example:
   "core": ">=0.1.0 <1.0.0",
   "db": ["sqlite", "pg"],
   "requires": { "files": "^1.0.0" },
+  "optional": { "licenses": ">=1.0.0 <2.0.0" },
   "npm": { "some-pkg": "^2.0.0" },
   "entry": "index.js"
 }
@@ -135,6 +136,12 @@ The `module.json` file in the module folder. Example:
 - `core`: the acceptable range of core versions (the core version is in `package.json`).
 - `db`: supported databases (`["sqlite"]`, `["pg"]` or `["sqlite", "pg"]`). SQLite is always there, so `["pg"]` means "the module requires Postgres", and `["sqlite", "pg"]` means "works with either database" (migrations for both are needed).
 - `requires`: dependencies on other modules (a PDF reader requires `files`).
+- `optional`: soft dependencies, `"module": "range"`, same validation as `requires` (a module name, a range of our semver subset, not the module itself, and a name may not be in both `requires` and `optional`). The consumer loads whether or not the optional module is there. Rules:
+  - **Order:** an optional module that is installed, enabled and whose version fits the range loads BEFORE the consumer (optional edges are in the dependency sort).
+  - **Absent:** the module is not installed, disabled, skipped (its `register()` or migration failed, or one of its own `requires` is missing) or its version does not fit the range: the consumer loads anyway, and `app.service(name, { optional: true })` for that module's services returns `undefined`. A version that does not fit is logged as a warning; the module still loads for the others. Not installed and disabled are silent.
+  - **Cycles:** an optional edge must never break loading. An optional edge `consumer -> provider` that lies on a cycle (the provider reaches the consumer through `requires` or other optional edges, for example `clients` lists `licenses` as optional while `licenses` requires `clients`, or two modules list each other as optional) is DROPPED: it does not order anything, the provider is absent for that consumer, and a warning names the cycle and says to use a consumer-owned slot instead (the consumer provides a registration function, such as `clients.addLink`, which the other module calls from its own `register()`). Every optional edge on a cycle is dropped, so the result does not depend on module names; the modules still load, in the order the remaining edges give. A cycle made only of `requires` stays an error (all its members, and what requires them, are skipped).
+  - **Services:** `app.service(name, { optional: true })` is allowed for an owner listed in `optional`; without `{ optional: true }` a service of an `optional` module is refused with an error that says to pass it, so the consumer always handles absence. A module that lists nobody gets an error naming the missing `requires` or `optional` entry.
+  - **Disabling and installing:** an optional module can be disabled or removed while its consumer is enabled (only `requires` blocks that). Install and update checks (`compatibilityProblems`) never require an optional module; an installed optional module with a version the other side does not accept gives a warning (`compatibilityWarnings`), not a problem.
 - `npm`: packages as "name: range", needed only by this module. If the module's repository has its own `package.json`, there is a single source of dependencies: `module.json`; on install `setup.js` itself writes a minimal `package.json` into the module folder (`{"private": true, "type": "module", "dependencies": {...from module.json}}`), overwriting the repository's one. This way `npm` does not climb to the root `package.json`, and the module's files remain ESM.
 - `setup`: an optional install wizard hook, a path to a file with `export default async function setup(ctx)` (`auth` creates the first admin). `ctx = {db, config, log, prompt, hashPassword}`. The hook is called only by the wizard, after migrations are applied.
 - `commands`: optional commands for `setup.js`, for example `{"passwd": "cli/passwd.js"}`: `setup.js` delegates such a command to the module; if the module is not installed, it gives a clear error.

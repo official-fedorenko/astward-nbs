@@ -1,7 +1,8 @@
 // Service registry: lets a module share a provider (an object, a function) with the modules that
 // require it. Names are dotted lowercase ("files", "files.storage") and start with the name of the
 // providing module, like i18n keys. A module may look up only services of itself, of a module it
-// lists in `requires`, and of the core ("core.*"), so the provider is always registered first.
+// lists in `requires`, of a module it lists in `optional` (only with { optional: true }, and undefined when that module
+// is absent for it), and of the core ("core.*"), so the provider is always registered first.
 // Services provided by a module become visible only when its register() succeeds (like routes).
 
 export const SERVICE_NAME_RE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
@@ -22,9 +23,11 @@ export function createServiceRegistry() {
 
   /**
    * The view of one module: provide() fills a pending set, service() looks in the module's own
-   * pending set first, then in the committed ones. commit() publishes, abandon() drops the pending set.
+   * pending set first, then in the committed ones. optional: { module: usable }, the modules the consumer lists in
+   * `optional`; usable is false when the module is disabled, incompatible or dropped by the cycle rule
+   * (a skipped one has no committed services anyway). commit() publishes, abandon() drops the pending set.
    */
-  function scoped(moduleName, requires = {}) {
+  function scoped(moduleName, requires = {}, optional = {}) {
     const pending = new Map();
     let state = 'open'; // open -> committed | abandoned
 
@@ -43,8 +46,15 @@ export function createServiceRegistry() {
     function service(name, opts) {
       checkName(name);
       const owner = serviceOwner(name);
-      if (owner !== moduleName && owner !== CORE && !Object.hasOwn(requires, owner)) {
-        throw new Error(`Module "${moduleName}" cannot use service "${name}": add "${owner}" to "requires" in module.json`);
+      const isOptionalOwner = owner !== moduleName && owner !== CORE && !Object.hasOwn(requires, owner) && Object.hasOwn(optional, owner);
+      if (owner !== moduleName && owner !== CORE && !Object.hasOwn(requires, owner) && !isOptionalOwner) {
+        throw new Error(`Module "${moduleName}" cannot use service "${name}": add "${owner}" to "requires" or "optional" in module.json`);
+      }
+      if (isOptionalOwner) {
+        if (opts?.optional !== true) {
+          throw new Error(`Module "${moduleName}" lists "${owner}" in "optional": use app.service("${name}", { optional: true }) and handle its absence`);
+        }
+        if (!optional[owner]) return undefined;
       }
       if (pending.has(name)) return pending.get(name);
       if (committed.has(name)) return committed.get(name);

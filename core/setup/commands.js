@@ -95,6 +95,24 @@ export function compatibilityProblems(manifest, { coreVersion, installed, config
   return problems;
 }
 
+/**
+ * Warnings (never problems) about optional modules: an optional module is not needed, but if it is installed with a
+ * version the consumer does not accept, the consumer will treat it as absent. Covers both directions.
+ */
+export function compatibilityWarnings(manifest, { installed, skipModules = false }) {
+  if (skipModules) return [];
+  const warnings = [];
+  for (const [dep, range] of Object.entries(manifest.optional ?? {})) {
+    const m = installed.get(dep);
+    if (m && !satisfies(m.version, range)) warnings.push(`optional module "${dep}" ${m.version} does not fit ${range}; "${manifest.name}" will treat it as absent`);
+  }
+  for (const m of installed.values()) {
+    const want = m.optional?.[manifest.name];
+    if (want && !satisfies(manifest.version, want)) warnings.push(`"${m.name}" lists "${manifest.name}" as optional ${want}, but the version is ${manifest.version}; "${m.name}" will treat it as absent`);
+  }
+  return warnings;
+}
+
 export async function state(ctx) {
   const { manifests } = await readManifests(ctx.config.dirs.modules);
   const enabled = await readEnabledFlags(ctx.db.sqlite);

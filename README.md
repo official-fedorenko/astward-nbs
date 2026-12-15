@@ -105,7 +105,7 @@ Notes: only one installation runs at a time (CLI and admin share a lock file in 
 
 ## Modules
 
-Each module lives in `modules/<name>/`: `module.json` (name, version, core range, `db`, `requires`, `npm`, `entry`, optional `setup` and `commands`), `index.js` with `export default async function register(app)`, the `migrations/sqlite` and `migrations/pg` folders, `views/`, `i18n/`. A project's own module is added to `.gitignore` with the line `!modules/<name>/`.
+Each module lives in `modules/<name>/`: `module.json` (name, version, core range, `db`, `requires`, `optional`, `npm`, `entry`, optional `setup` and `commands`), `index.js` with `export default async function register(app)`, the `migrations/sqlite` and `migrations/pg` folders, `views/`, `i18n/`. A project's own module is added to `.gitignore` with the line `!modules/<name>/`.
 
 If `register()` throws or a module's migration fails, the server skips that module and the modules that depend on it and keeps running. A core migration error stops the server. Enabling and disabling modules takes effect after a restart.
 
@@ -127,6 +127,8 @@ app.router.get('/path/:id', handler, { private, roles, noindex, public, bodyLimi
 A module has access to the following in `app`: `router`, `db` (`db.sqlite`, `db.pg` if connected), `events`, `config`, `log`, `t(lang, key, params)`, `render(req, res, view, data)`, `getSession(req)`, `getUser(req)`, `createSession`, `destroySession`, `destroyUserSessions`, `hashPassword`, `verifyPassword`, `setUserLoader`, `addSitemapProvider`, `audit`, `onShutdown`, `setModuleEnabled`, `provide`, `service`.
 
 Modules share providers through the service registry: `app.provide('files.storage', value)` in `register()` (the name starts with the module's name) and `app.service('files.storage')` in a module that lists `files` in `requires` (`{ optional: true }` returns `undefined` instead of throwing). A module that fails to load leaves no service behind.
+
+Soft dependencies go in `optional` (`"optional": { "licenses": ">=1.0.0 <2.0.0" }`): the consumer loads with or without that module, an installed optional module loads first, and its services are read with `app.service(name, { optional: true })`, which gives `undefined` when the module is absent (not installed, disabled, skipped or an incompatible version). An optional module can be disabled while the consumer stays enabled. If an optional edge would close a dependency cycle, it is dropped with a warning: let the consumer provide a registration function (a slot, for example `clients.addLink`) that the other module calls instead.
 
 ## Security
 

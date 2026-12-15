@@ -12,7 +12,7 @@ import { compareVersions } from '../semver.js';
 import { backupSqlite } from './backup.js';
 import {
   CommandError, TEMPLATE_MODULES, WARNING, confirm, renameRetry, tmpName, sweepStale,
-  compatibilityProblems, state, installNpm, applyMigrations, failMessage,
+  compatibilityProblems, compatibilityWarnings, state, installNpm, applyMigrations, failMessage,
 } from './commands.js';
 
 const KEEP_OLD_PACKAGES = 2; // besides the installed one
@@ -61,7 +61,8 @@ export async function previewPackage(ctx, buf, { force = false, restore = false 
   const st = await state(ctx);
   if (upgrade) st.installed.delete(name);
   problems.push(...compatibilityProblems(manifest, { coreVersion: ctx.coreVersion, installed: st.installed, config, enabled: st.enabled, skipModules: restore }));
-  return { pkg, current: upgrade ? entry.version : null, action, problems };
+  const warnings = compatibilityWarnings(manifest, { installed: st.installed, skipModules: restore });
+  return { pkg, current: upgrade ? entry.version : null, action, problems, warnings };
 }
 
 async function prunePackages(config, name, keepVersion) {
@@ -80,11 +81,12 @@ async function prunePackages(config, name, keepVersion) {
  */
 export async function installPackage(ctx, buf, { force = false, backup = true, restore = false, expectSha } = {}) {
   const { config } = ctx;
-  const { pkg, current, action, problems } = await previewPackage(ctx, buf, { force, restore });
+  const { pkg, current, action, problems, warnings } = await previewPackage(ctx, buf, { force, restore });
   const { name, module: manifest } = pkg;
   if (expectSha && pkg.sha256 !== expectSha) throw new CommandError(`"${name}": the stored package does not match modules.lock (it was replaced or damaged)`);
   if (action === 'same') return { name, version: pkg.version, previous: current, backup: null, status: 'same' };
   if (problems.length) throw new CommandError(`Package "${name}" ${pkg.version} cannot be installed:\n- ${problems.join('\n- ')}`);
+  for (const w of warnings) ctx.out?.(`Warning: ${w}`);
 
   const modulesDir = config.dirs.modules;
   await mkdir(modulesDir, { recursive: true });

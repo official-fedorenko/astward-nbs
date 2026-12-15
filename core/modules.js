@@ -13,7 +13,7 @@ const NPM_NAME_RE = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
 // npm package versions: only ranges like ^1.2.3, >=1 <2, 1.x. Sources (git, URL, file:, aliases) are forbidden.
 // A digit or * is required: "latest" and "next" are floating versions.
 const NPM_RANGE_RE = /^(?=.*[0-9*])[0-9A-Za-z.^~<>=*|\s-]{1,100}$/;
-const KEYS = new Set(['name', 'version', 'core', 'db', 'requires', 'npm', 'entry', 'setup', 'commands', 'license']);
+const KEYS = new Set(['name', 'version', 'core', 'db', 'requires', 'optional', 'npm', 'entry', 'setup', 'commands', 'license']);
 const MAX_MANIFEST_BYTES = 100 * 1024;
 const REGISTER_TIMEOUT_MS = 30_000; // how long we wait for one module to load (import and register)
 
@@ -53,13 +53,17 @@ export function validateManifest(raw, folder) {
   }
 
   const requires = raw.requires ?? {};
-  if (!isPlainObject(requires)) problems.push('requires: an object "module: range"');
-  else {
-    for (const [dep, range] of Object.entries(requires)) {
-      if (!NAME_RE.test(dep)) problems.push(`requires: bad name "${dep}"`);
-      else if (dep === raw.name) problems.push('requires: a module cannot require itself');
-      try { validateRange(range); } catch (e) { problems.push(`requires.${dep}: ${e.message}`); }
+  const optional = raw.optional ?? {};
+  for (const [field, deps] of [['requires', requires], ['optional', optional]]) {
+    if (!isPlainObject(deps)) { problems.push(`${field}: an object "module: range"`); continue; }
+    for (const [dep, range] of Object.entries(deps)) {
+      if (!NAME_RE.test(dep)) problems.push(`${field}: bad name "${dep}"`);
+      else if (dep === raw.name) problems.push(`${field}: a module cannot list itself`);
+      try { validateRange(range); } catch (e) { problems.push(`${field}.${dep}: ${e.message}`); }
     }
+  }
+  if (isPlainObject(requires) && isPlainObject(optional)) {
+    for (const dep of Object.keys(optional)) if (Object.hasOwn(requires, dep)) problems.push(`optional.${dep}: already in "requires" (a module is either required or optional)`);
   }
 
   const npm = raw.npm ?? {};
@@ -94,6 +98,7 @@ export function validateManifest(raw, folder) {
     core: raw.core,
     db: Object.freeze([...db]),
     requires: Object.freeze({ ...requires }),
+    optional: Object.freeze({ ...optional }),
     npm: Object.freeze({ ...npm }),
     entry,
     setup: raw.setup,
@@ -165,16 +170,64 @@ async function syncModulesTable(sqlite, manifests) {
   });
 }
 
-/** Load order: dependencies before dependents, alphabetical on ties. Returns { order, cyclic }. */
-export function sortByDependencies(names, requiresOf) {
+/** Kahn-style layers: dependencies before dependents, alphabetical on ties. Returns { order, cyclic } (cyclic: what is left over). */
+function layeredSort(names, depsOf) {
   const pending = new Set(names);
   const order = [];
   while (pending.size) {
-    const ready = [...pending].filter((n) => Object.keys(requiresOf(n)).every((d) => !pending.has(d))).sort();
+    const ready = [...pending].filter((n) => depsOf(n).every((d) => !pending.has(d))).sort();
     if (!ready.length) return { order, cyclic: [...pending].sort() };
     for (const n of ready) { order.push(n); pending.delete(n); }
   }
   return { order, cyclic: [] };
+}
+
+/**
+ * Load order: dependencies before dependents, alphabetical on ties.
+ * requiresOf(name) and optionalOf(name) return objects "module: range"; only their keys are used here (the caller
+ * leaves out optional providers it already treats as absent: not installed, disabled, version does not fit).
+ * Returns { order, cyclic, dropped }:
+ *  - cyclic: modules in a cycle made only of `requires`, and those that require them (they cannot be loaded);
+ *  - dropped: [{ consumer, provider, cycle }], the optional edges that lie on a cycle (the provider can reach the consumer
+ *    through requires or optional edges; cycle is the path, e.g. [a, b, a]). Such an edge never orders anything: the consumer treats the provider as absent.
+ *    Every optional edge on a cycle is dropped, not just one of them, so the result does not depend on the names' order.
+ * An optional edge to a module that is cyclic is ignored (that module is not loaded at all).
+ */
+export function sortByDependencies(names, requiresOf, optionalOf = () => ({})) {
+  const inSet = new Set(names);
+  const hard = (n) => Object.keys(requiresOf(n)).filter((d) => inSet.has(d));
+  const first = layeredSort(names, hard);
+  const cyclic = first.cyclic;
+  const alive = new Set(first.order);
+  const optEdges = (n) => (alive.has(n) ? Object.keys(optionalOf(n)).filter((d) => alive.has(d) && d !== n) : []);
+  const edges = (n) => [...hard(n), ...optEdges(n)];
+
+  // The shortest path from -> target along the dependency edges, or null.
+  const pathTo = (from, target) => {
+    const prev = new Map([[from, null]]);
+    const queue = [from];
+    for (let i = 0; i < queue.length; i++) {
+      const n = queue[i];
+      if (n === target) {
+        const path = [];
+        for (let x = n; x !== null; x = prev.get(x)) path.unshift(x);
+        return path;
+      }
+      for (const d of edges(n).sort()) if (!prev.has(d)) { prev.set(d, n); queue.push(d); }
+    }
+    return null;
+  };
+  const dropped = [];
+  const droppedKey = new Set();
+  for (const consumer of [...alive].sort()) {
+    for (const provider of optEdges(consumer).sort()) {
+      const path = pathTo(provider, consumer);
+      if (path) { dropped.push({ consumer, provider, cycle: [consumer, ...path] }); droppedKey.add(`${consumer}|${provider}`); }
+    }
+  }
+  const kept = (n) => [...hard(n), ...optEdges(n).filter((d) => !droppedKey.has(`${n}|${d}`))];
+  const { order } = layeredSort([...alive], kept);
+  return { order, cyclic, dropped };
 }
 
 const registries = new WeakMap(); // app -> service registry (hidden from modules, which only get their own view)
@@ -208,7 +261,12 @@ export async function loadModules(app, { dir, coreVersion, registerTimeout = REG
     else { log.info(`Module "${name}" is disabled`); skipped.push({ name, reason: 'disabled' }); }
   }
 
-  const { order, cyclic } = sortByDependencies(candidates, (n) => manifests.get(n).manifest.requires);
+  // Optional providers a consumer can use: installed, enabled, version fits. The others count as absent (no ordering edge).
+  const candidateSet = new Set(candidates);
+  const optionalOf = (n) => Object.fromEntries(Object.entries(manifests.get(n).manifest.optional)
+    .filter(([dep, range]) => candidateSet.has(dep) && satisfies(manifests.get(dep).manifest.version, range)));
+  const { order, cyclic, dropped } = sortByDependencies(candidates, (n) => manifests.get(n).manifest.requires, optionalOf);
+  const droppedFor = (consumer) => new Map(dropped.filter((d) => d.consumer === consumer).map((d) => [d.provider, d]));
   for (const name of cyclic) {
     skipped.push({ name, reason: 'circular dependency' });
     log.error(`Module "${name}" skipped: circular dependency (${cyclic.join(', ')})`);
@@ -240,6 +298,21 @@ export async function loadModules(app, { dir, coreVersion, registerTimeout = REG
       continue;
     }
 
+    // Optional providers: usable = a name that stays false below means "absent for this consumer" (service() gives undefined).
+    const cycleDrops = droppedFor(name);
+    const optionalUsable = {};
+    for (const [dep, range] of Object.entries(manifest.optional)) {
+      const info = manifests.get(dep);
+      optionalUsable[dep] = false;
+      if (!info || !candidateSet.has(dep)) continue; // not installed or disabled: absent, nothing to say
+      if (!satisfies(info.manifest.version, range)) {
+        log.warn(`Module "${name}": optional module "${dep}" ${info.manifest.version} does not fit ${range}; it is treated as absent for "${name}"`);
+      } else if (cycleDrops.has(dep)) {
+        log.warn(`Module "${name}": optional module "${dep}" is ignored because it closes a dependency cycle (${cycleDrops.get(dep).cycle.join(' -> ')}); `
+          + `use a consumer-owned slot instead: "${name}" provides a registration function (for example ${name}.addLink) that "${dep}" calls`);
+      } else optionalUsable[dep] = true;
+    }
+
     const useSqlite = manifest.db.includes('sqlite');
     const usePg = manifest.db.includes('pg');
     if (usePg && !useSqlite && !app.db.pg) { skip(name, 'requires Postgres, which is not connected'); continue; }
@@ -250,7 +323,7 @@ export async function loadModules(app, { dir, coreVersion, registerTimeout = REG
 
       const entryPath = join(moduleDir, manifest.entry);
       const scoped = app.router.scoped(name);
-      const services = registry.scoped(name, manifest.requires);
+      const services = registry.scoped(name, manifest.requires, optionalUsable);
       let settled = false; // register() completed successfully
       let abandoned = false; // loading failed or did not finish in time
       const deferred = [];
