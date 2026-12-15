@@ -65,6 +65,7 @@ export function createAdminNav({ log }) {
    * (when no link matches the page, every section is open). Inside a section links keep the order they were added in.
    */
   function build(lang, path, t) {
+    if (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1); // /admin/log/ is the page /admin/log
     const all = collect();
     // The current link is the longest href that equals the path or is its parent ("/admin" itself matches only exactly).
     let best = null;

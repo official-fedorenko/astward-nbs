@@ -111,6 +111,16 @@ test('the section of the current page is marked and open; the longest matching h
   assert.ok(out.every((s) => s.open), 'when no link matches, every section is open');
 });
 
+test('a trailing slash in the path does not change the current link', () => {
+  const { nav } = make();
+  nav.addBuiltin([{ href: '/admin', key: 'u', section: 'people' }, { href: '/admin/log', key: 'l', section: 'system' }]);
+  const current = (path) => nav.build('en', path, t).flatMap((s) => s.links).filter((l) => l.current).map((l) => l.href);
+  assert.deepEqual(current('/admin/log/'), ['/admin/log']);
+  assert.deepEqual(current('/admin/log/more/'), ['/admin/log']);
+  assert.deepEqual(current('/admin/'), ['/admin']);
+  assert.deepEqual(current('/'), []);
+});
+
 // --- the stock admin menu partial (modules/admin) rendered with the default theme ---
 
 test('the stock menu renders section headings and links, escapes them and marks the current page', async () => {
