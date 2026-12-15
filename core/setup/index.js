@@ -50,7 +50,7 @@ Module and backup commands:
   license show | install <file> | sign <payload.json>              the signed license (run "license" for details)
   hub connect | status | enable | disable | auto-install | disconnect  the hub agent (run "hub" for details)
   core status | install <file> | rollback                         update the core from a signed core package (run "core" for details)
-Package flags: --key <private key file>, --signer <key id>, --out <file>, --force`;
+Package flags: --key <private key file>, --signer <key id>, --out <file>, --force, --license-only (pkg trust add)`;
 
 const OPTIONS = {
   port: { type: 'string' },
@@ -66,6 +66,7 @@ const OPTIONS = {
   force: { type: 'boolean' },
   yes: { type: 'boolean', short: 'y' },
   purge: { type: 'boolean' },
+  'license-only': { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 };
 
