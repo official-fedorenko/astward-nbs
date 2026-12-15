@@ -114,6 +114,7 @@ export async function applyCore(ctx, buf, { force = false } = {}) {
 
   const previousFiles = await readCoreFiles(root);
   const previousList = previousFiles?.files ?? null;
+  const previousSigner = typeof previousFiles?.signer === 'string' ? previousFiles.signer : null;
   const newPaths = new Set(pkg.files.map((f) => f.path));
   const id = newId();
   const old = oldDir(root, id);
@@ -145,7 +146,7 @@ export async function applyCore(ctx, buf, { force = false } = {}) {
     removed.push(path);
   }
 
-  const pending = { id, state: 'applying', from: current, to: pkg.version, at: new Date().toISOString(), attempts: 0, files: touched, removed, dbBackup: backup, migrationsBefore, previousList };
+  const pending = { id, state: 'applying', from: current, to: pkg.version, at: new Date().toISOString(), attempts: 0, files: touched, removed, dbBackup: backup, migrationsBefore, previousList, previousSigner };
   await writePending(root, pending);
   try {
     for (const t of touched) {
@@ -159,7 +160,7 @@ export async function applyCore(ctx, buf, { force = false } = {}) {
       await renameRetry(tmp, dest);
     }
     for (const path of removed) await rm(at(root, path), { force: true });
-    await writeFile(coreFilesFile(root), JSON.stringify({ version: pkg.version, files: [...newPaths].sort() }, null, 2) + '\n');
+    await writeFile(coreFilesFile(root), JSON.stringify({ version: pkg.version, signer: pkg.signer, files: [...newPaths].sort() }, null, 2) + '\n');
     pending.state = 'applied';
     await writePending(root, pending);
   } catch (err) {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createAgent, loadState, saveState, normalizeHubUrl, checkToken, AgentError } from '../core/agent.js';
+import { createAgent, loadState, saveState, normalizeHubUrl, checkToken, AgentError, AGENT_ERRORS } from '../core/agent.js';
 import { sha256 } from '../core/pkg.js';
 
 const TOKEN = 'T'.repeat(43);
@@ -31,7 +31,7 @@ function setup({ answer, onPackage } = {}) {
   };
   const agent = createAgent({
     root, fetchFn,
-    getInfo: async () => ({ core: '0.1.0', modules: [{ name: 'auth', version: '0.1.0' }], license: { license: { id: 'lic-1', issued: Date.parse('2026-12-01'), modules: new Map([['crm', Date.parse('2027-01-01')], ['wiki', null]]) } } }),
+    getInfo: async () => ({ core: '0.1.0', coreSigner: 'vendor', modules: [{ name: 'auth', version: '0.1.0', signer: null }, { name: 'crm', version: '0.3.0', signer: 'vendor' }], license: { license: { id: 'lic-1', issued: Date.parse('2026-12-01'), modules: new Map([['crm', Date.parse('2027-01-01')], ['wiki', null]]) } } }),
     setLicense: async (t) => { licenses.push(t); },
     installPackage: async (buf) => { installs.push(buf); return { name: 'crm', version: '0.4.0', status: 'upgraded' }; },
     requestRestart: () => { restarts.push(1); return true; },
@@ -58,12 +58,45 @@ test('check-in: the request carries versions and the license; the answer is clam
   assert.equal(init.redirect, 'error');
   const body = JSON.parse(init.body);
   assert.deepEqual([body.schema, body.seq, body.core], [1, 1, '0.1.0']);
-  assert.deepEqual(body.modules, [{ name: 'auth', version: '0.1.0' }]);
+  assert.deepEqual(body.modules, [{ name: 'auth', version: '0.1.0', signer: null }, { name: 'crm', version: '0.3.0', signer: 'vendor' }]);
+  assert.equal(body.coreSigner, 'vendor');
   assert.deepEqual(body.license, { id: 'lic-1', issued: '2026-12-01T00:00:00.000Z', modules: { crm: '2027-01-01T00:00:00.000Z', wiki: null } });
   assert.match(body.nonce, /^[A-Za-z0-9_-]{16}$/);
   const state = await loadState(root);
   assert.deepEqual(state.available.map((p) => p.name), ['crm'], 'only well-formed packages from the hub itself');
   assert.equal(statSync(join(root, 'data', 'agent.json')).isFile(), true);
+});
+
+test('check-in: signers are always present, null when the server does not know one', async () => {
+  const calls = [];
+  const agent = createAgent({
+    root, fetchFn: async (url, init) => { calls.push(JSON.parse(init.body)); return json({ schema: 1 }); },
+    getInfo: async () => ({ core: '0.1.0', modules: [{ name: 'auth', version: '0.1.0' }, { name: 'wiki', version: '1.0.0', signer: undefined }], license: null }),
+    setLicense: async () => {}, installPackage: async () => ({}),
+  });
+  await agent.checkin();
+  assert.equal(calls[0].coreSigner, null);
+  assert.deepEqual(calls[0].modules, [{ name: 'auth', version: '0.1.0', signer: null }, { name: 'wiki', version: '1.0.0', signer: null }]);
+  assert.equal(calls[0].schema, 1);
+});
+
+test('the refusal texts are exported constants and are what the agent reports', async () => {
+  assert.ok(Object.isFrozen(AGENT_ERRORS));
+  assert.deepEqual(Object.keys(AGENT_ERRORS).sort(), ['coreInstallsOff', 'installsOff']);
+  assert.equal(AGENT_ERRORS.installsOff, 'hub-driven updates are switched off on this server');
+  assert.equal(AGENT_ERRORS.coreInstallsOff, 'core updates from the hub are switched off on this server');
+  const off = setup({ answer: { schema: 1, ack: [], packages: [pkgInfo], commands: [{ id: 'c1', type: 'install', package: { name: 'crm', version: '0.4.0' } }] } });
+  await off.agent.checkin();
+  assert.equal((await loadState(root)).results[0].error, AGENT_ERRORS.installsOff);
+  await saveState(root, { ...(await loadState(root)), autoInstall: true, done: [], results: [] });
+  const core = Buffer.concat([Buffer.from('NBSPKG1\n', 'latin1'), Buffer.alloc(4)]);
+  const manifest = Buffer.from(JSON.stringify({ kind: 'core', signer: 'vendor' }));
+  core.writeUInt32BE(manifest.length, 8);
+  const buf = Buffer.concat([core, manifest]);
+  const info = { name: 'core', version: '0.2.0', sha256: sha256(buf), url: `${HUB}/api/agent/v1/packages/core/0.2.0` };
+  const c = setup({ answer: { schema: 1, ack: [], packages: [info], commands: [{ id: 'c2', type: 'install', package: { name: 'core', version: '0.2.0' } }] }, onPackage: () => new Response(buf) });
+  await c.agent.checkin();
+  assert.equal((await loadState(root)).results[0].error, AGENT_ERRORS.coreInstallsOff);
 });
 
 test('commands are refused while hub-driven updates are off, and the refusal is reported', async () => {

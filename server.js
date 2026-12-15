@@ -12,7 +12,8 @@ import { coreRelease } from './core/semver.js';
 import { requestRestart } from './core/supervisor.js';
 import { peekKind } from './core/pkg.js';
 import { applyCore } from './core/setup/core-update.js';
-import { confirmPending, CONFIRM_AFTER_MS } from './core/core-rollback.js';
+import { confirmPending, readCoreSigner, CONFIRM_AFTER_MS } from './core/core-rollback.js';
+import { readLock } from './core/setup/lock.js';
 
 let config;
 try {
@@ -48,11 +49,18 @@ try {
   // The hub agent (core/agent.js): idle until a hub is connected and switched on (node setup.js hub connect, or /admin/hub).
   app.agent = createAgent({
     root: config.root,
-    getInfo: async () => ({
-      core: coreRelease(version),
-      modules: app.modules.loaded.map((name) => ({ name, version: app.modules.manifests.get(name).version })),
-      license: { license: app.license.current },
-    }),
+    getInfo: async () => {
+      const lock = await readLock(config.root).catch(() => ({ modules: {} })); // a broken lock must not stop the check-in
+      return {
+        core: coreRelease(version),
+        coreSigner: await readCoreSigner(config.root),
+        modules: app.modules.loaded.map((name) => {
+          const e = lock.modules[name];
+          return { name, version: app.modules.manifests.get(name).version, signer: e?.type === 'package' ? e.signer : null };
+        }),
+        license: { license: app.license.current },
+      };
+    },
     setLicense: (text) => app.license.install(text),
     installPackage: async (buf) => {
       const release = await acquireInstallLock(config); // the CLI and the admin page take the same lock

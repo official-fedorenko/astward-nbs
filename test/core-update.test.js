@@ -10,7 +10,7 @@ import { runMigrations } from '../core/db/migrate.js';
 import { generateKeyPair, buildCorePackage, buildPackage, openPackage, peekKind } from '../core/pkg.js';
 import { previewCore, applyCore, cmdCore } from '../core/setup/core-update.js';
 import { previewPackage } from '../core/setup/pkg-install.js';
-import { readPending, rollbackPending, confirmPending, guardStart, readLast, countMigrations, MAX_ATTEMPTS } from '../core/core-rollback.js';
+import { readCoreSigner, readPending, rollbackPending, confirmPending, guardStart, readLast, countMigrations, MAX_ATTEMPTS } from '../core/core-rollback.js';
 
 const CORE_SQL = join(import.meta.dirname, '..', 'core', 'migrations', 'sqlite');
 const keys = generateKeyPair();
@@ -115,6 +115,54 @@ test('rollback puts every file back; the database is restored only when the new 
   assert.equal(await readPending(root), null);
   assert.equal((await readLast(root)).state, 'rolled-back');
   db.sqlite = openSqlite(join(root, 'data', 'db.sqlite')); // for afterEach
+});
+
+test('the signer of the core package in effect is recorded on apply and put back on rollback', async () => {
+  assert.equal(await readCoreSigner(root), null, 'a core without a signer record');
+  await applyCore(ctx, await build());
+  assert.equal(JSON.parse(read(root, 'data/core-files.json')).signer, 'vendor');
+  assert.equal(await readCoreSigner(root), 'vendor');
+  assert.equal((await readPending(root)).previousSigner, null);
+  await db.sqlite.close();
+  await rollbackPending(root);
+  assert.equal(await readCoreSigner(root), null, 'the previous record had no signer');
+  db.sqlite = openSqlite(join(root, 'data', 'db.sqlite'));
+  // the previous core came from another signer: that one is reported again after a rollback
+  const rec = JSON.parse(read(root, 'data/core-files.json'));
+  put(root, 'data/core-files.json', JSON.stringify({ ...rec, signer: 'old-vendor' }));
+  assert.equal(await readCoreSigner(root), 'old-vendor');
+  await applyCore(ctx, await build());
+  assert.equal(await readCoreSigner(root), 'vendor');
+  await db.sqlite.close();
+  await rollbackPending(root);
+  assert.equal(await readCoreSigner(root), 'old-vendor');
+  assert.equal(JSON.parse(read(root, 'data/core-files.json')).version, '0.1.0');
+  db.sqlite = openSqlite(join(root, 'data', 'db.sqlite'));
+});
+
+test('a core that never came from a package has no signer; a rolled-back first update leaves no record', async () => {
+  rmSync(join(root, 'data', 'core-files.json'));
+  assert.equal(await readCoreSigner(root), null);
+  await applyCore(ctx, await build());
+  assert.equal(await readCoreSigner(root), 'vendor');
+  await db.sqlite.close();
+  await rollbackPending(root);
+  assert.equal(existsSync(join(root, 'data', 'core-files.json')), false);
+  assert.equal(await readCoreSigner(root), null);
+  db.sqlite = openSqlite(join(root, 'data', 'db.sqlite'));
+});
+
+test('a record for another version than package.json is not trusted', async () => {
+  put(root, 'data/core-files.json', JSON.stringify({ version: '0.9.0', signer: 'vendor', files: [] }));
+  assert.equal(await readCoreSigner(root), null);
+  put(root, 'data/core-files.json', '{broken');
+  assert.equal(await readCoreSigner(root), null);
+});
+
+test('confirming an update keeps the new signer', async () => {
+  await applyCore(ctx, await build());
+  await confirmPending(root);
+  assert.equal(await readCoreSigner(root), 'vendor');
 });
 
 test('without a schema change the data written since the update is kept on rollback', async () => {
