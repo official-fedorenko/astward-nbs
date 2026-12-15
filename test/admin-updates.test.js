@@ -15,6 +15,8 @@ import { main } from '../core/setup/index.js';
 import { generateKeyPair, buildPackage } from '../core/pkg.js';
 import { readLock } from '../core/setup/lock.js';
 
+const PW = { log2N: 10 }; // cheap scrypt for the setup hook (production cost needs 128 MiB per hash)
+
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const KEYS = generateKeyPair();
 const OTHER = generateKeyPair();
@@ -30,7 +32,7 @@ before(async () => {
   symlinkSync(join(REPO, 'core'), join(root, 'core'), 'junction'); // the admin module imports ../../core/
   writeFileSync(join(root, 'trust.json'), JSON.stringify({ keys: { acme: KEYS.publicKey } }));
   const env = { PORT: '0', SITE_URL: 'http://localhost:1', LANGS: 'en,ru', DEFAULT_LANG: 'en', ADMIN_PASSWORD: 'admin-pass-1' };
-  assert.equal(await main(['--yes'], { root, env, stdin: { isTTY: false }, stdout: cap }), 0);
+  assert.equal(await main(['--yes'], { root, env, stdin: { isTTY: false }, stdout: cap, passwordOptions: PW }), 0);
   const config = loadConfig({ root, env });
   db = await openDatabases(config, createLogger({ console: false }));
   app = createApp({ config, log: createLogger({ console: false }), db, passwordOptions: { log2N: 10 }, loginLimitOptions: { ipMax: 1000, loginFree: 1000 } });

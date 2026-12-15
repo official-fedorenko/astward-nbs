@@ -111,6 +111,21 @@ If `register()` throws or a module's migration fails, the server skips that modu
 
 Subscriptions to `app.events` cannot be rolled back on failure: make them at the very end of `register()`.
 
+### Testing a module
+
+Test files run in parallel processes, and a production password hash takes 128 MiB, so many hashes at once can fail with `scrypt derivation failed` on a small machine. Use the cheap cost in tests (parameters 10..20 for `log2N`; 10 is the cheapest):
+
+```js
+import { main } from '../core/setup/index.js';   // setup: the first admin and `passwd`
+import { createApp } from '../core/app.js';        // the app: logins, registration
+
+// ADMIN_PASSWORD in env makes the auth `setup` hook create the first admin.
+await main(['--yes'], { root, env, stdin: { isTTY: false }, stdout, passwordOptions: { log2N: 10 } });
+const app = createApp({ config, log, db, passwordOptions: { log2N: 10 } });
+```
+
+`passwordOptions` of `main()` goes to `ctx.hashPassword` of every module `setup` hook and command, so a module that hashes in its own `setup` hook gets the cheap cost too. It exists only as an argument of `main()`: `node setup.js` has no flag or environment variable for it, and the server never lowers the cost of the hashes it makes. Call `main()` in process (do not spawn `node setup.js` in a test). A cheap hash verifies with the production settings, and the server re-hashes it at the next login.
+
 ### Routes
 
 ```js

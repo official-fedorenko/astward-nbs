@@ -1,13 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, copyFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, copyFileSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { setEnvValue, formatValue } from '../core/setup/env.js';
 import { runWizard } from '../core/setup/wizard.js';
 import { main } from '../core/setup/index.js';
-import { parseEnv, ConfigError } from '../config.js';
+import { parseEnv, ConfigError, loadConfig } from '../config.js';
+import { createPasswordHasher } from '../core/password.js';
+import { openDatabases } from '../core/db/index.js';
 
 const QUESTION_COUNT = 5;
 const EXAMPLE = join(import.meta.dirname, '..', '.env.example');
@@ -258,4 +260,82 @@ test('value output: line breaks in a value do not create a forged line', async (
   assert.ok(lines.every((l) => !l.includes('\n')));
   assert.ok(lines.some((l) => l.startsWith('SITE_URL="http://x.com/\\nSESSION_SECRET=evil"')));
   p.done();
+});
+
+// ---- the first admin and the password cost: passwordOptions is a test hook of main() ----
+
+const REPO = join(import.meta.dirname, '..');
+const quiet = { warn() {}, error() {}, info() {}, debug() {} };
+
+/** A project with the real auth module, set up by main() with the given options. Returns the stored admin hash. */
+async function setupWithAuth(argv, options) {
+  const p = project();
+  cpSync(join(REPO, 'modules', 'auth'), join(p.root, 'modules', 'auth'), { recursive: true });
+  copyFileSync(join(REPO, 'package.json'), join(p.root, 'package.json'));
+  const o = capture();
+  const env = { PORT: '0', SITE_URL: 'http://localhost:1', ADMIN_PASSWORD: 'admin-pass-1' };
+  const code = await main(argv, { root: p.root, env, stdin: new PassThrough(), stdout: o.stream, ...options });
+  const db = await openDatabases(loadConfig({ root: p.root, env, requireSecret: false }), quiet);
+  try {
+    const row = await db.sqlite.get("SELECT password_hash FROM users WHERE login = 'admin'");
+    return { code, text: o.text, hash: row?.password_hash, p, db };
+  } catch (err) {
+    await db.close();
+    throw err;
+  }
+}
+
+test('main with passwordOptions: setup hashes the first admin with the cheap cost and the hash verifies', async () => {
+  const r = await setupWithAuth(['--yes'], { passwordOptions: { log2N: 10 } });
+  try {
+    assert.equal(r.code, 0, r.text);
+    assert.match(r.hash, /^scrypt\$10\$8\$1\$/);
+    // the server hasher has the production parameters and still verifies a cheap hash (parameters come from the string)
+    const server = createPasswordHasher();
+    assert.equal(await server.verify('admin-pass-1', r.hash), true);
+    assert.equal(await server.verify('wrong-pass-9', r.hash), false);
+    assert.equal(server.needsRehash(r.hash), true, 'the running server upgrades a cheap hash at the next login');
+  } finally { await r.db.close(); r.p.done(); }
+});
+
+test('main with passwordOptions: the passwd command uses it too', async () => {
+  const r = await setupWithAuth(['--yes'], { passwordOptions: { log2N: 10 } });
+  try {
+    const env = { PORT: '0', SITE_URL: 'http://localhost:1', ADMIN_PASSWORD: 'second-pass-2' };
+    assert.equal(await main(['passwd', 'admin'], { root: r.p.root, env, stdin: new PassThrough(), stdout: capture().stream, passwordOptions: { log2N: 11 } }), 0);
+    const row = await r.db.sqlite.get("SELECT password_hash FROM users WHERE login = 'admin'");
+    assert.match(row.password_hash, /^scrypt\$11\$8\$1\$/);
+  } finally { await r.db.close(); r.p.done(); }
+});
+
+test('main without passwordOptions: the production cost stays (log2N 17, r 8, p 1)', async () => {
+  const r = await setupWithAuth(['--yes'], {});
+  try {
+    assert.equal(r.code, 0, r.text);
+    assert.match(r.hash, /^scrypt\$17\$8\$1\$/);
+  } finally { await r.db.close(); r.p.done(); }
+});
+
+test('passwordOptions: out-of-range values are refused, so a typo cannot make unusable or absurd hashes', async () => {
+  for (const bad of [{ log2N: 5 }, { log2N: 9 }, { log2N: 21 }, { log2N: 10.5 }, { log2N: '10' }, { r: 0 }, { r: 17 }, { p: 5 }, { log2N: 19, r: 16 }, { concurrency: 0 }]) {
+    assert.throws(() => createPasswordHasher(bad), RangeError, JSON.stringify(bad));
+  }
+  assert.doesNotThrow(() => createPasswordHasher({ log2N: 10 }));
+  assert.doesNotThrow(() => createPasswordHasher());
+  const r = await setupWithAuth(['--yes'], { passwordOptions: { log2N: 5 } });
+  try {
+    assert.equal(r.code, 1, 'the module setup fails with a clear error');
+    assert.match(r.text, /Invalid scrypt parameters/);
+    assert.equal(r.hash, undefined, 'no admin created');
+  } finally { await r.db.close(); r.p.done(); }
+});
+
+test('the hook is code-only: no entry file, flag or environment variable can set the password cost', () => {
+  for (const f of ['start.js', 'server.js', 'setup.js', 'config.js', '.env.example']) {
+    assert.doesNotMatch(readFileSync(join(REPO, f), 'utf8'), /passwordOptions|SCRYPT|PASSWORD_COST|LOG2N/i, f);
+  }
+  const index = readFileSync(join(REPO, 'core', 'setup', 'index.js'), 'utf8');
+  assert.doesNotMatch(index, /env\.[A-Z_]*(SCRYPT|COST|LOG2N)/i);
+  // setup.js hands argv to main() and nothing else
+  assert.match(readFileSync(join(REPO, 'setup.js'), 'utf8'), /main\(process\.argv\.slice\(2\)\)/);
 });

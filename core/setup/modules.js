@@ -27,8 +27,9 @@ const loadFn = async (dir, rel) => {
   return imported.default;
 };
 
-function makeCtx({ config, db, out, prompt, env, flags, args = [] }) {
-  const hasher = createPasswordHasher();
+function makeCtx({ config, db, out, prompt, env, flags, args = [], passwordOptions }) {
+  // passwordOptions is a test hook passed down from main(); the real setup.js never sets it (production defaults).
+  const hasher = createPasswordHasher(passwordOptions);
   return {
     db, config, prompt, env, flags, args, out,
     log: outLog(out),

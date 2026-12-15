@@ -13,6 +13,8 @@ import { openDatabases } from '../core/db/index.js';
 import { loadModules } from '../core/modules.js';
 import { main } from '../core/setup/index.js';
 
+const PW = { log2N: 10 }; // cheap scrypt for the setup hook (production cost needs 128 MiB per hash)
+
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 let root, app, db, port;
 const cap = { write: () => true };
@@ -28,7 +30,7 @@ before(async () => {
   // The admin module imports ../../core/langs.js: link the real core (a junction, removed with rmdirSync below).
   symlinkSync(join(REPO, 'core'), join(root, 'core'), 'junction');
   const env = { PORT: '0', SITE_URL: 'http://localhost:1', LANGS: 'en,ru', DEFAULT_LANG: 'en', ADMIN_PASSWORD: 'admin-pass-1' };
-  assert.equal(await main(['--yes'], { root, env, stdin: { isTTY: false }, stdout: cap }), 0);
+  assert.equal(await main(['--yes'], { root, env, stdin: { isTTY: false }, stdout: cap, passwordOptions: PW }), 0);
   const config = loadConfig({ root, env: { ...env, TRUST_PROXY: '1' } });
   const log = createLogger({ console: Boolean(process.env.TEST_LOG) });
   db = await openDatabases(config, log);
