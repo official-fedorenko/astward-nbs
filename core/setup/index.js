@@ -70,8 +70,13 @@ const OPTIONS = {
   help: { type: 'boolean', short: 'h' },
 };
 
-/** Returns the process exit code. The parameters are for tests: root, env, stdin, stdout. */
-export async function main(argv, { root = ROOT, env = process.env, stdin = process.stdin, stdout = process.stdout, deps } = {}) {
+/**
+ * Returns the process exit code. The parameters are for tests: root, env, stdin, stdout, deps, passwordOptions.
+ * passwordOptions (for example { log2N: 10 }) goes to the hasher that module `setup` hooks and commands get as ctx.hashPassword,
+ * the same options as createApp({ passwordOptions }). setup.js never passes it: the production cost stays. It can only be
+ * given by code that calls main() in process; there is no flag and no environment variable for it.
+ */
+export async function main(argv, { root = ROOT, env = process.env, stdin = process.stdin, stdout = process.stdout, deps, passwordOptions } = {}) {
   const out = (line = '') => { stdout.write(line + '\n'); };
   let parsed;
   try {
@@ -110,7 +115,7 @@ export async function main(argv, { root = ROOT, env = process.env, stdin = proce
         return 2;
       }
       db = await openDatabases(config, { ...outLog(out), info() {} }, { pgModule: deps?.pgModule });
-      const code = await runModuleCommand(command, { config, db, out, prompt, env, flags, args: positionals.slice(1) });
+      const code = await runModuleCommand(command, { config, db, out, prompt, env, flags, args: positionals.slice(1), passwordOptions });
       if (code === null) { out(`Unknown command "${command}" (or the required module is not installed).`); out('Help: node setup.js --help'); return 2; }
       return code;
     }
@@ -151,7 +156,7 @@ export async function main(argv, { root = ROOT, env = process.env, stdin = proce
       if (!config.langs.includes(pack.code) || have.has(pack.code)) continue;
       try { await installBundled(config, pack.code, { coreVersion }); out(`Language pack "${pack.code}" (${pack.title}) installed.`); } catch (err) { out(`Language pack "${pack.code}" was not installed: ${err.message}`); }
     }
-    const failed = await runModuleSetups({ config, db, out, prompt, env, flags });
+    const failed = await runModuleSetups({ config, db, out, prompt, env, flags, passwordOptions });
     if (failed) { out(`Module setup finished with errors: ${failed}.`); return 1; }
     out();
     out('Done. Start with: npm start');

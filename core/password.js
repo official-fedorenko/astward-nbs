@@ -22,10 +22,17 @@ function derive(password, salt, N, r, p, len) {
 }
 
 /**
- * Creates a hasher. Parameters: log2N (default 17), r, p, concurrency (simultaneous hashes), maxQueue (queue length).
+ * Creates a hasher. Parameters: log2N (default 17; 10..20), r, p, concurrency (simultaneous hashes), maxQueue (queue length).
  * Returns { hash(password), verify(password, stored), needsRehash(stored) }.
  */
 export function createPasswordHasher({ log2N = 17, r = 8, p = 1, concurrency = 2, maxQueue = 64 } = {}) {
+  // The same bounds verification applies to a stored string: a hasher must never write a hash that its own verify() refuses
+  // (a typo such as log2N: 5 in a test fails here instead of producing unusable hashes).
+  const inRange = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+  if (!inRange(log2N, 10, MAX_LOG2N) || !inRange(r, 1, MAX_R) || !inRange(p, 1, MAX_P) || 128 * 2 ** log2N * r > MAX_MEMORY) {
+    throw new RangeError(`Invalid scrypt parameters: log2N ${log2N}, r ${r}, p ${p}`);
+  }
+  if (!inRange(concurrency, 1, 64) || !inRange(maxQueue, 0, 100000)) throw new RangeError('Invalid hasher limits');
   let running = 0;
   let dummy = null;
   const waiting = [];

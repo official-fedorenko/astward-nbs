@@ -13,6 +13,8 @@ import { loadModules } from '../core/modules.js';
 import { main } from '../core/setup/index.js';
 import { safeNext, normalizeLogin, passwordProblem } from '../modules/auth/lib.js';
 
+const PW = { log2N: 10 }; // cheap scrypt for the setup hook (production cost needs 128 MiB per hash)
+
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 test('safeNext lets through only paths inside the site', () => {
@@ -43,7 +45,7 @@ before(async () => {
   cpSync(join(REPO, 'package.json'), join(root, 'package.json'));
   const env = { PORT: '0', SITE_URL: 'http://localhost:1', LANGS: 'en,ru', DEFAULT_LANG: 'en', ADMIN_PASSWORD: 'admin-pass-1' };
   // The setup wizard creates the first admin via the auth module hook.
-  assert.equal(await main(['--yes'], { root, env, stdin: { isTTY: false }, stdout: cap }), 0, out.join(''));
+  assert.equal(await main(['--yes'], { root, env, stdin: { isTTY: false }, stdout: cap, passwordOptions: PW }), 0, out.join(''));
   const config = loadConfig({ root, env: { ...env, TRUST_PROXY: '1' } });
   const log = createLogger({ console: !!process.env.DBG });
   db = await openDatabases(config, log);
@@ -77,11 +79,12 @@ test('setup: admin created, the password is stored nowhere, ADMIN_PASSWORD is no
   assert.match(out.join(''), /Administrator "admin" created/);
   const row = await db.sqlite.get("SELECT login, role, password_hash FROM users WHERE role = 'admin'");
   assert.equal(row.login, 'admin');
-  assert.match(row.password_hash, /^scrypt\$17\$8\$1\$/);
+  assert.match(row.password_hash, /^scrypt\$10\$8\$1\$/, 'setup used the cheap cost given by the test');
+  assert.equal(await app.verifyPassword('admin-pass-1', row.password_hash), true, 'a cheap hash verifies');
   assert.doesNotMatch(readFileSync(join(root, '.env'), 'utf8'), /admin-pass-1/);
   // a repeated wizard run does not create a second admin
   out.length = 0;
-  assert.equal(await main(['--yes'], { root, env: { PORT: '0', SITE_URL: 'http://localhost:1', ADMIN_PASSWORD: 'other-pass-22' }, stdin: { isTTY: false }, stdout: cap }), 0);
+  assert.equal(await main(['--yes'], { root, env: { PORT: '0', SITE_URL: 'http://localhost:1', ADMIN_PASSWORD: 'other-pass-22' }, stdin: { isTTY: false }, stdout: cap, passwordOptions: PW }), 0);
   assert.match(out.join(''), /already exists/);
   assert.equal((await db.sqlite.get('SELECT COUNT(*) AS n FROM users')).n, 1);
 });
@@ -178,9 +181,9 @@ test('passwd: password reset closes sessions, unknown login and password from th
   const env = { PORT: '0', SITE_URL: 'http://localhost:1', ADMIN_PASSWORD: 'brand-new-pass' };
   out.length = 0;
   assert.equal(await main(['passwd', 'nobody'], { root, env, stdin: { isTTY: false }, stdout: cap }), 1);
-  assert.equal(await main(['passwd', 'alice'], { root, env: { ...env, ADMIN_PASSWORD: 'short' }, stdin: { isTTY: false }, stdout: cap }), 1);
+  assert.equal(await main(['passwd', 'alice'], { root, env: { ...env, ADMIN_PASSWORD: 'short' }, stdin: { isTTY: false }, stdout: cap, passwordOptions: PW }), 1);
   assert.equal(await main(['passwd'], { root, env, stdin: { isTTY: false }, stdout: cap }), 2);
-  assert.equal(await main(['passwd', 'alice'], { root, env, stdin: { isTTY: false }, stdout: cap }), 0, out.join(''));
+  assert.equal(await main(['passwd', 'alice'], { root, env, stdin: { isTTY: false }, stdout: cap, passwordOptions: PW }), 0, out.join(''));
   assert.equal((await call('/api/whoami', { headers: { Cookie: cookie } })).status, 404);
   assert.equal((await call('/whoami', { headers: { Cookie: cookie } })).status, 302, 'session closed');
   assert.equal((await call('/login', { method: 'POST', form: { login: 'alice', password: 'long-enough-1' }, headers: ip() })).status, 401);
