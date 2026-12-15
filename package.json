@@ -1,6 +1,6 @@
 {
   "name": "astward-nbs",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Stock dependency-free Node server: modules, SQLite + optional Postgres, authentication, admin panel",
   "private": true,
   "type": "module",

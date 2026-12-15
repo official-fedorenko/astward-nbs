@@ -19,11 +19,15 @@ function makeModules(spec) {
   for (const [name, def] of Object.entries(spec)) {
     const mdir = join(dir, name);
     mkdirSync(mdir, { recursive: true });
+    const entry = def.entry ?? `export default function (app) { globalThis.__opt.order.push(${JSON.stringify(name)}); }`;
+    // Declare what the entry provides, like a real module does (provides is required from core 1.0).
+    const derived = [...entry.matchAll(/app\.provide\("([^"]+)"/g)].map((m) => m[1]);
+    const provides = def.provides === undefined ? derived : def.provides; // def.provides null: the field is left out
     writeFileSync(join(mdir, 'module.json'), JSON.stringify({
       name, version: def.version ?? '1.0.0', core: '>=0.1.0 <1.0.0', entry: 'index.mjs',
-      requires: def.requires ?? {}, optional: def.optional ?? {},
+      requires: def.requires ?? {}, optional: def.optional ?? {}, ...(provides === null ? {} : { provides }),
     }));
-    writeFileSync(join(mdir, 'index.mjs'), def.entry ?? `export default function (app) { globalThis.__opt.order.push(${JSON.stringify(name)}); }`);
+    writeFileSync(join(mdir, 'index.mjs'), entry);
   }
   return { dir, done: () => rmSync(dir, { recursive: true, force: true }) };
 }
@@ -167,7 +171,7 @@ test('optional services: a module that lists nobody cannot look at a service, an
 test('optional services: a service name that does not exist in a present optional module is undefined', async () => {
   const { seen } = await run({
     agent: { optional: { licenses: '^1.0.0' }, entry: 'export default function (app) { globalThis.__opt.nope = app.service("licenses.nope", { optional: true }); globalThis.__opt.check = app.service("licenses.check", { optional: true })(); }' },
-    licenses: { entry: PROVIDER },
+    licenses: { entry: PROVIDER, provides: ['licenses', 'licenses.check', 'licenses.nope'] }, // declared, never provided: absent
   });
   assert.equal(seen.nope, undefined);
   assert.equal(seen.check, 'ok');
@@ -205,7 +209,7 @@ test('optional cycle: consumer lists a provider optional while the provider requ
 test('optional cycle: the same when the consumer sorts after the provider alphabetically', async () => {
   const { r, seen, warns } = await run({
     zeta: { optional: { alpha: '^1.0.0' }, entry: 'export default function (app) { globalThis.__opt.order.push("zeta"); globalThis.__opt.a = app.service("alpha", { optional: true }); app.provide("zeta", 1); }' },
-    alpha: { requires: { zeta: '^1.0.0' } },
+    alpha: { requires: { zeta: '^1.0.0' }, provides: null },
   });
   assert.deepEqual(r.loaded, ['zeta', 'alpha']);
   assert.equal(seen.a, undefined);
@@ -243,7 +247,7 @@ test('optional cycle: a longer cycle through requires, and an optional edge outs
 
 test('optional cycle: a cycle made only of requires is still an error and an optional consumer of a cyclic module still loads', async () => {
   const { r, skipReason, seen } = await run({
-    a: { requires: { b: '^1.0.0' } },
+    a: { requires: { b: '^1.0.0' }, provides: null },
     b: { requires: { a: '^1.0.0' } },
     c: { optional: { a: '^1.0.0' }, entry: 'export default function (app) { globalThis.__opt.ca = app.service("a", { optional: true }); }' },
   });

@@ -5,6 +5,7 @@ import { registerThemes } from './themes.js';
 import { registerUpdates } from './updates.js';
 import { registerLicense } from './license.js';
 import { registerHub } from './hub.js';
+import { buildGraph } from './graph.js';
 
 const PAGE = 50;
 const MESSAGES = new Set(['ok', 'self', 'last_admin', 'not_found', 'bad_role', 'protected', 'module_dep', 'lang_installed', 'lang_removed', 'lang_bad_source', 'lang_failed', 'lang_busy', 'theme_set', 'theme_bad', 'theme_installed', 'theme_removed', 'theme_bad_source', 'theme_failed', 'theme_busy', 'update_installed', 'update_same', 'update_failed', 'update_busy', 'update_bad_token', 'update_restarting', 'update_no_restart', 'license_installed', 'license_failed', 'hub_saved', 'hub_failed', 'hub_checked']);
@@ -116,7 +117,11 @@ export default async function register(app) {
       name: m.name, version: m.version, enabled: state.get(m.name) !== false, loaded: loaded.has(m.name),
       problem: skipped.get(m.name) ?? '', canToggle: m.name !== 'admin',
     }));
-    return render(req, res, 'admin/modules', { modules });
+    const graph = buildGraph({
+      manifests: app.modules.manifests, enabled: state, loaded, dropped: app.modules.dropped ?? [],
+      t: (key, params) => app.t(req.lang, key, params),
+    });
+    return render(req, res, 'admin/modules', { modules, graph });
   }, opts);
 
   router.post('/admin/modules/:name/toggle', async (req, res) => {
