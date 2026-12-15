@@ -119,8 +119,8 @@ export function validateManifest(raw, folder) {
         const why = filesPathProblem(p);
         const shown = JSON.stringify(typeof p === 'string' ? p.slice(0, 50) : p);
         if (why) problems.push(`files: ${shown}: ${why}`);
-        else if (seen.has(p)) problems.push(`files: ${shown} is listed twice`);
-        else seen.add(p);
+        else if (seen.has(p.toLowerCase())) problems.push(`files: ${shown} is listed twice (paths differing only by letter case are the same file on Windows)`);
+        else seen.add(p.toLowerCase());
       }
     }
   }

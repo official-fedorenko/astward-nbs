@@ -89,6 +89,8 @@ test('files manifest: validation errors', () => {
   bad(['package.json'], /never packed/);
   bad(['package-lock.json'], /never packed/);
   bad(['lib', 'lib'], /listed twice/);
+  bad(['lib', 'Lib'], /listed twice/);
+  bad(['views/A.html', 'index.js', 'views/a.html'], /"views\/a\.html" is listed twice/);
   bad(Array.from({ length: 101 }, (_, i) => `f${i}.js`), /at most 100/);
   assert.equal(validateManifest(manifest(Array.from({ length: 100 }, (_, i) => `f${i}.js`)), 'reports').files.length, 100);
   assert.equal(validateManifest(manifest(['lib/package.json']), 'reports').files.length, 1, 'only the root package.json is never packed');
@@ -183,4 +185,15 @@ test('pkg build: a hint when module.json has no "files", none when it has', asyn
   assert.equal(await cli(['pkg', 'build', withFiles, '--key', keyFile, '--signer', 'acme', '--out', join(work, 'new.nbspkg')]), 0, lines.join(''));
   assert.match(lines.join(''), /Package new\.nbspkg: reports 1\.0\.0, 4 files/);
   assert.doesNotMatch(lines.join(''), /Hint/);
+  assert.match(lines.join(''), /Not packed: README\.md, docs, test, tools, views($|\r?\n)/, 'root entries left out, sorted');
+  assert.doesNotMatch(lines.join(''), /Not packed:.*(lib|index\.js|module\.json)/);
+
+  const all = writeTree('cli-all', tree({ files: ['index.js', 'lib', 'views', 'test', 'tools', 'docs', 'README.md'] }, { '.env': 'x', 'package.json': '{}', 'node_modules/x/i.js': 'x' }));
+  lines.length = 0;
+  assert.equal(await cli(['pkg', 'build', all, '--key', keyFile, '--signer', 'acme', '--out', join(work, 'all.nbspkg')]), 0, lines.join(''));
+  assert.doesNotMatch(lines.join(''), /Not packed/, 'nothing is left out, and dotfiles, node_modules and package.json do not count');
+
+  lines.length = 0;
+  assert.equal(await cli(['pkg', 'build', old, '--key', keyFile, '--signer', 'acme', '--out', join(work, 'old2.nbspkg')]), 0);
+  assert.doesNotMatch(lines.join(''), /Not packed/, 'without "files" everything is packed: no such line');
 });

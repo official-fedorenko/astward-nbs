@@ -224,7 +224,12 @@ export async function cmdPkg(ctx, args) {
       await writeFile(file, buf);
       out(`Package ${basename(file)}: ${opened.name} ${opened.version}, ${opened.files.length} files, ${(buf.length / 1024).toFixed(1)} KB, signed by "${opened.signer}".`);
       out(`SHA-256: ${opened.sha256}`);
-      if (!opened.module.files) {
+      if (opened.module.files) {
+        // A warning, not an error: a forgotten migrations/ or i18n/ shows up here at once.
+        const packed = new Set(opened.files.map((f) => f.path.split('/')[0]));
+        const left = (await readdir(resolve(a1))).filter((n) => !n.startsWith('.') && !['node_modules', 'package.json', 'package-lock.json'].includes(n) && !packed.has(n)).sort();
+        if (left.length) out(`Not packed: ${left.join(', ')}`);
+      } else {
         out('Hint: module.json has no "files" list, so every file except dotfiles and node_modules was packed (tests, docs and tools too). '
           + 'List what to ship, for example "files": ["index.js", "lib", "i18n", "migrations", "views"] (module.json is always included; needs "core": ">=0.6.0 <1.0.0").');
       }
