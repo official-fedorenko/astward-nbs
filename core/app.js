@@ -23,6 +23,7 @@ import { cookieValue, isApiPath } from './lang.js';
 import { setModuleEnabled } from './modules.js';
 import { createLicenseManager } from './license.js';
 import { trustedFor } from './pkg.js';
+import { createAdminNav } from './admin-nav.js';
 
 const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -45,6 +46,7 @@ export function createApp({ config, log, db, passwordOptions, loginLimitOptions 
   let userLoader = null;
   let homeHandler = null;
   const menuProviders = [];
+  const adminNav = createAdminNav({ log });
   const fallbackHandlers = [];
   let active = 0; // requests currently being handled
   let idleWaiters = [];
@@ -95,8 +97,13 @@ export function createApp({ config, log, db, passwordOptions, loginLimitOptions 
      * characters, url a relative path or an http(s) address. A failing provider is logged and skipped.
      */
     addMenuProvider(fn) { if (typeof fn !== 'function') throw new TypeError('addMenuProvider: a function is required'); menuProviders.push(fn); },
-    /** Extra links of the admin menu, added by modules: items { href: '/admin/x', key: 'dictionary.key' }. */
-    adminLinks: [],
+    /**
+     * Links of the admin menu added by modules: items { href: '/admin/x', key: 'dictionary.key', section: 'content' }.
+     * `section` is one of ADMIN_SECTIONS (core/admin-nav.js); missing or unknown means "other". A section with no links is not shown.
+     */
+    adminLinks: adminNav.links,
+    /** The admin module registers its own pages here (listed first in their sections); modules use adminLinks. */
+    addBuiltinAdminLinks: (items) => adminNav.addBuiltin(items),
     addSitemapProvider(fn) { if (typeof fn !== 'function') throw new TypeError('addSitemapProvider: a function is required'); sitemapProviders.push(fn); },
     t: (lang, key, params) => (i18n ? i18n.t(lang, key, params) : String(key)),
     hashPassword: (p) => hasher.hash(p),
@@ -195,6 +202,9 @@ export function createApp({ config, log, db, passwordOptions, loginLimitOptions 
       siteName: config.siteName,
       viewer: await (async () => { const u = await app.getUser(req); return u ? { login: u.login, isAdmin: u.role === 'admin' } : null; })(),
       menu: (opts.area ?? 'site') === 'site' ? await collectMenu(req, path) : [],
+      // The admin menu: sections with links (adminNav) and the deprecated flat list of the modules' links for older themes (extraLinks).
+      adminNav: opts.area === 'admin' ? adminNav.build(req.lang, path, app.t) : [],
+      extraLinks: opts.area === 'admin' ? adminNav.flat(req.lang, app.t) : [],
       langs: config.multiLang && localized ? langs.map((code) => ({ code, url: localizedPath(config, code, path), current: code === req.lang })) : [],
     };
     const head = buildHead(config, { lang: req.lang, path, title: data.title, description: data.description, langs: opts.langs, localized });
