@@ -66,7 +66,7 @@ try {
     setLicense: (text) => app.license.install(text),
     installPackage: async (buf) => {
       const release = await acquireInstallLock(config); // the CLI and the admin page take the same lock
-      const ctx = { config, db: app.db, out() {}, flags: {}, coreVersion: coreRelease(version), deps: {} };
+      const ctx = { config, db: app.db, out: (message) => log.info(message), flags: {}, coreVersion: coreRelease(version), deps: {} }; // install warnings go to the log
       try {
         if (peekKind(buf) === 'core') { const r = await applyCore(ctx, buf); return { name: 'core', version: r.version, status: r.status }; } // the signature is checked inside
         return await installPackage(ctx, buf);

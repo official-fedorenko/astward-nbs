@@ -95,6 +95,8 @@
   "admin.updates.created": "Built",
   "admin.updates.files": "Files",
   "admin.updates.problems": "Cannot be installed",
+  "admin.updates.warnings": "Warnings",
+  "admin.updates.warnings_hint": "These do not block the installation. A module that lists another one as optional ignores it when its version does not fit.",
   "admin.updates.same": "This exact package is already installed.",
   "admin.updates.warning": "A module runs with the same rights as the server. A database backup is made first; the new code starts after a restart.",
   "admin.updates.do_install": "Install",

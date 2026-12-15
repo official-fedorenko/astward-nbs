@@ -174,6 +174,8 @@ export async function cmdAdd(ctx, args) {
     const st = await state(ctx);
     const problems = compatibilityProblems(manifest, { coreVersion: ctx.coreVersion, installed: st.installed, config, enabled: st.enabled });
     if (problems.length) throw new CommandError(`Module "${name}" is not suitable:\n- ${problems.join('\n- ')}`);
+    // The confirmation came before the download (the manifest was not known yet), so the warnings are shown right before installing; they never block.
+    for (const w of compatibilityWarnings(manifest, { installed: st.installed })) out(`Warning: ${w}`);
 
     target = join(modulesDir, name);
     await rename(got.dir, target);
@@ -398,6 +400,7 @@ export async function cmdUpdate(ctx, args) {
       st.installed.delete(name);
       const problems = compatibilityProblems(got.manifest, { coreVersion: ctx.coreVersion, installed: st.installed, config, enabled: st.enabled });
       if (problems.length) throw new CommandError(`The update is not suitable:\n- ${problems.join('\n- ')}`);
+      for (const w of compatibilityWarnings(got.manifest, { installed: st.installed })) out(`Warning: ${w}`); // never blocks; the updated module itself is not in installed (deleted above)
       await renameRetry(target, old); // Windows: an editor, antivirus or the running server may hold a file for a moment
       oldMoved = true;
       await rename(got.dir, target);

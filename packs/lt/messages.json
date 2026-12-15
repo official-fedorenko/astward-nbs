@@ -248,6 +248,8 @@
   "admin.updates.created": "Sukurta",
   "admin.updates.files": "Failų",
   "admin.updates.problems": "Įdiegti negalima",
+  "admin.updates.warnings": "Įspėjimai",
+  "admin.updates.warnings_hint": "Jie netrukdo diegti. Modulis, kuris nurodo kitą modulį kaip neprivalomą, jo nenaudoja, jei versija netinka.",
   "admin.updates.same": "Būtent šis paketas jau įdiegtas.",
   "admin.updates.warning": "Modulis veikia su tomis pačiomis teisėmis kaip serveris. Pirmiausia sukuriama duomenų bazės kopija; naujas kodas pasileis po perkrovimo.",
   "admin.updates.do_install": "Įdiegti",

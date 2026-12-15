@@ -45,10 +45,10 @@ export function registerUpdates(app, { render, back, opts }) {
 
   // A core package and a module package go through the same upload and review; only the installer differs.
   const preview = (buf) => (peekKind(buf) === 'core' ? previewCore(ctx(), buf) : previewPackage(ctx(), buf));
-  const view = (pkg, current, action, problems) => ({
+  const view = (pkg, current, action, problems, warnings = []) => ({
     isCore: pkg.kind === 'core',
     name: pkg.name, version: pkg.version, signer: pkg.signer, created: pkg.created, current: current ?? '',
-    files: pkg.files.length, isUpgrade: action === 'upgrade', isSame: action === 'same', problems, canInstall: action !== 'same' && !problems.length,
+    files: pkg.files.length, isUpgrade: action === 'upgrade', isSame: action === 'same', problems, warnings, canInstall: action !== 'same' && !problems.length,
     hash: pkg.sha256.slice(0, 16),
   });
 
@@ -111,7 +111,7 @@ export function registerUpdates(app, { render, back, opts }) {
       reasons.set(req.user.id, err instanceof CommandError ? err.message : app.t(req.lang, 'admin.msg.update_read'));
       return back(res, '/admin/updates', 'update_failed');
     }
-    return render(req, res, 'admin/updates_review', { token: req.params.token, ...view(preview.pkg, preview.current, preview.action, preview.problems) });
+    return render(req, res, 'admin/updates_review', { token: req.params.token, ...view(preview.pkg, preview.current, preview.action, preview.problems, preview.warnings) });
   }, opts);
 
   router.post('/admin/updates/install', async (req, res) => {

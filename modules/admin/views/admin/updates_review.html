@@ -14,6 +14,11 @@
 <h2>{{t 'admin.updates.problems'}}</h2>
 <ul>{{#each problems}}<li>{{this}}</li>{{/each}}</ul>
 {{/if}}
+{{#if warnings}}
+<h2>{{t 'admin.updates.warnings'}}</h2>
+<p>{{t 'admin.updates.warnings_hint'}}</p>
+<ul>{{#each warnings}}<li>{{this}}</li>{{/each}}</ul>
+{{/if}}
 {{#if isSame}}<p>{{t 'admin.updates.same'}}</p>{{/if}}
 
 {{#if canInstall}}
