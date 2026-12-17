@@ -291,36 +291,35 @@ test('themes: the page, selecting a theme (applies at once), bad choices, admin 
   assert.deepEqual(log.map((l) => l.target), ['site:night', 'site:default']);
 });
 
-test('links added by modules (app.adminLinks) appear in the admin menu, in "other" when no section is given', async () => {
+test('links added by modules (app.adminLinks) appear in the admin menu after the built-in ones', async () => {
   const admin = await freshAdmin();
   assert.ok(!/href="\/admin\/extra"/.test((await call('/admin/log', { headers: { Cookie: admin } })).text));
   app.adminLinks.push({ href: '/admin/extra', key: 'admin.nav.log' });
   try {
     const r = await call('/admin/log', { headers: { Cookie: admin } });
-    assert.match(r.text, /<summary>Other<\/summary>\s*<ul class="menu">\s*<li><a href="\/admin\/extra">Action log<\/a>/);
+    assert.match(r.text, /<a href="\/admin\/extra">Action log<\/a><\/li>\s*<\/ul>/);
     assert.match((await call('/admin', { headers: { Cookie: admin } })).text, /href="\/admin\/extra"/);
   } finally { app.adminLinks.pop(); }
 });
 
-test('the admin menu is grouped into sections: only sections with links, the current one open, headings in the admin language', async () => {
+test('the admin menu is one flat list in a fixed order, the current page marked, `section` of modules has no effect', async () => {
   const admin = await freshAdmin();
-  const sections = (html) => [...html.matchAll(/<details class="nav-section"( open="open")?>\s*<summary>([^<]*)<\/summary>\s*<ul class="menu">([\s\S]*?)<\/ul>/g)]
-    .map((m) => ({ open: Boolean(m[1]), title: m[2], links: [...m[3].matchAll(/<a href="([^"]+)"( aria-current="page")?>([^<]*)<\/a>/g)].map((l) => ({ href: l[1], current: Boolean(l[2]), label: l[3] })) }));
+  const menu = (html) => {
+    const ul = html.match(/<ul class="menu">([\s\S]*?)<\/ul>/)[1];
+    return [...ul.matchAll(/<a href="([^"]+)"( aria-current="page")?>([^<]*)<\/a>/g)].map((l) => ({ href: l[1], current: Boolean(l[2]), label: l[3] }));
+  };
   const html = (await call('/admin/themes', { headers: { Cookie: admin } })).text;
-  const s = sections(html);
-  assert.deepEqual(s.map((x) => x.title), ['System', 'Appearance', 'People'], 'no Content or Business section: nothing is placed there');
-  assert.deepEqual(s.map((x) => x.open), [false, true, false]);
-  assert.deepEqual(s[0].links.map((l) => l.href), ['/admin/log', '/admin/modules', '/admin/updates', '/admin/license', '/admin/hub']);
-  assert.deepEqual(s[1].links, [{ href: '/admin/themes', current: true, label: 'Themes' }, { href: '/admin/languages', current: false, label: 'Languages' }]);
-  assert.deepEqual(s[2].links, [{ href: '/admin', current: false, label: 'Users' }]);
+  assert.ok(!html.includes('<details') && !html.includes('<summary'), 'no section headings');
+  assert.deepEqual(menu(html).map((l) => l.href), ['/admin', '/admin/log', '/admin/modules', '/admin/languages', '/admin/themes', '/admin/updates', '/admin/license', '/admin/hub']);
+  assert.deepEqual(menu(html).filter((l) => l.current).map((l) => l.href), ['/admin/themes']);
   assert.equal((html.match(/aria-current="page"/g) ?? []).length, 1);
-  // A module adds links to Content and Business: the sections appear in the core order.
-  app.adminLinks.push({ href: '/admin/fleet', key: 'admin.nav.hub', section: 'business' }, { href: '/admin/pages', key: 'admin.nav.themes', section: 'content' });
+  // Modules declaring `section` keep working: their links follow the built-in ones in insertion order, whatever the section.
+  app.adminLinks.push({ href: '/admin/fleet', key: 'admin.nav.hub', section: 'business' }, { href: '/admin/pages', key: 'admin.nav.themes', section: 'content' }, { href: '/admin/staff', key: 'admin.nav.users', section: 'people' });
   try {
-    const r = sections((await call('/admin/log', { headers: { Cookie: admin } })).text);
-    assert.deepEqual(r.map((x) => x.title), ['System', 'Appearance', 'Content', 'People', 'Business']);
-    assert.deepEqual(r.map((x) => x.open), [true, false, false, false, false]);
-    assert.deepEqual(r.find((x) => x.title === 'Content').links, [{ href: '/admin/pages', current: false, label: 'Themes' }]);
+    const r = menu((await call('/admin/log', { headers: { Cookie: admin } })).text);
+    assert.deepEqual(r.map((l) => l.href).slice(8), ['/admin/fleet', '/admin/pages', '/admin/staff']);
+    assert.deepEqual(r.filter((l) => l.current).map((l) => l.href), ['/admin/log']);
+    assert.deepEqual(r.slice(8).map((l) => l.label), ['Hub connection', 'Themes', 'Users']);
   } finally { app.adminLinks.length = 0; }
 });
 

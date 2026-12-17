@@ -18,16 +18,16 @@ export default async function register(app) {
   const { db, router } = app;
   const opts = { lang: false, roles: ['admin'], area: 'admin' };
 
-  // The admin pages in the menu; sections are listed in core/admin-nav.js (other modules add theirs with app.adminLinks).
+  // The admin pages in the menu, in this order; other modules add theirs after them with app.adminLinks.
   app.addBuiltinAdminLinks([
-    { href: '/admin', key: 'admin.nav.users', section: 'people' },
-    { href: '/admin/log', key: 'admin.nav.log', section: 'system' },
-    { href: '/admin/modules', key: 'admin.nav.modules', section: 'system' },
-    { href: '/admin/updates', key: 'admin.nav.updates', section: 'system' },
-    { href: '/admin/license', key: 'admin.nav.license', section: 'system' },
-    { href: '/admin/hub', key: 'admin.nav.hub', section: 'system' },
-    { href: '/admin/themes', key: 'admin.nav.themes', section: 'appearance' },
-    { href: '/admin/languages', key: 'admin.nav.languages', section: 'appearance' },
+    { href: '/admin', key: 'admin.nav.users' },
+    { href: '/admin/log', key: 'admin.nav.log' },
+    { href: '/admin/modules', key: 'admin.nav.modules' },
+    { href: '/admin/languages', key: 'admin.nav.languages' },
+    { href: '/admin/themes', key: 'admin.nav.themes' },
+    { href: '/admin/updates', key: 'admin.nav.updates' },
+    { href: '/admin/license', key: 'admin.nav.license' },
+    { href: '/admin/hub', key: 'admin.nav.hub' },
   ]);
 
   const render = (req, res, view, data = {}) => {

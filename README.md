@@ -206,19 +206,19 @@ Slug changes do not create redirects, and the core sets no Content-Security-Poli
 
 Site menu: `app.addMenuProvider(fn)` where `fn(req)` returns (or resolves to) a list of `{title, url}`. `app.render` merges the lists of all providers into `menu` for templates of the site area (an empty list elsewhere): at most 12 items, `title` plain text up to 60 characters, `url` a relative path or an http(s) address, anything else is dropped; a provider that throws is logged and skipped. Each item gets `current` when its url is the request path or its language-prefixed form. The stock `base.html` shows it in the header (on narrow screens it moves to its own row, no JavaScript); the `pages` module supplies the items.
 
-The `pages` module (a separate repository, installed with `node setup.js add`) stores pages in SQLite and edits them at `/admin/pages`; see its README. The core hooks it uses, open to any module: `app.setHomeHandler(fn)` (`fn(req, res)` returns true if it sent the home page, otherwise the stock one is shown), `app.addFallbackHandler(fn)` (asked for GET and HEAD requests that matched no route and no static file, only on prefixed paths, or on any path with one language; returns true if it answered; a top-level `/:slug` route is deliberately not used because it would also take files of `public/` and redirect unknown unprefixed paths), `app.routePaths()` and `app.adminLinks` (items `{href, key, section}`; see below).
+The `pages` module (a separate repository, installed with `node setup.js add`) stores pages in SQLite and edits them at `/admin/pages`; see its README. The core hooks it uses, open to any module: `app.setHomeHandler(fn)` (`fn(req, res)` returns true if it sent the home page, otherwise the stock one is shown), `app.addFallbackHandler(fn)` (asked for GET and HEAD requests that matched no route and no static file, only on prefixed paths, or on any path with one language; returns true if it answered; a top-level `/:slug` route is deliberately not used because it would also take files of `public/` and redirect unknown unprefixed paths), `app.routePaths()` and `app.adminLinks` (items `{href, key}`; see below).
 
-### Admin menu sections
+### Admin menu
 
-The admin menu is grouped into sections: `system`, `appearance`, `content`, `people`, `business` and `other` (last), in this order (`ADMIN_SECTIONS` in `core/admin-nav.js`). A module stays a module and only says where its admin page goes, in `register()`:
+The admin menu is a flat list: the admin's own pages first (users, audit log, modules, languages, themes, updates, license, hub), then the pages added by modules, in the order they were added. A module stays a module and adds its admin page in `register()`:
 
 ```js
-app.adminLinks.push({ href: '/admin/fleet', key: 'fleet.nav', section: 'business' });
+app.adminLinks.push({ href: '/admin/fleet', key: 'fleet.nav' });
 ```
 
-`href` is a relative path under `/admin`, `key` is a dictionary key of the module (`fleet.nav`: the module's own `i18n/en.json`), `section` is one of the names above. Without `section` (the old `{href, key}` shape) or with an unknown name the link goes to `other`, and an unknown name is logged once. A section with no links is not shown; the section of the current page is open and the others can be opened with a click (a `<details>` element, no script). Links keep the order they were added in. A module that uses `section` should declare `"core": ">=0.5.0 <1.0.0"` in `module.json`.
+`href` is a relative path under `/admin`, `key` is a dictionary key of the module (`fleet.nav`: the module's own `i18n/en.json`). A link that fails validation is skipped with a logged warning, a repeated `href` is used once, and the link of the current page gets `aria-current="page"`. An item may also carry `section` (a string); it is accepted for modules written for core 0.5.0, which grouped the menu, and ignored for now.
 
-The structure reaches admin templates as `adminNav` (`[{key, title, current, open, links: [{href, label, current}]}]`); an admin theme that draws its own menu loops over it. `extraLinks` (a flat list of the links added by modules) still works for older themes but is deprecated.
+The list reaches admin templates as `adminMenu` (`[{href, label, current}]`); an admin theme that draws its own menu loops over it. `extraLinks` (a flat list of the links added by modules) still works for older themes but is deprecated.
 
 ### Notifications (toasts)
 
