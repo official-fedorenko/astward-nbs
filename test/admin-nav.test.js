@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createAdminNav, ADMIN_SECTIONS, linkProblem } from '../core/admin-nav.js';
+import { createAdminNav, linkProblem } from '../core/admin-nav.js';
 import { createViews } from '../core/views.js';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -14,57 +14,41 @@ const make = () => {
   const nav = createAdminNav({ log: { warn: (m) => warnings.push(m) } });
   return { nav, warnings };
 };
-const names = (sections) => sections.map((s) => s.key);
+const hrefs = (menu) => menu.map((l) => l.href);
 
-test('the section list: fixed order, "other" last', () => {
-  assert.deepEqual([...ADMIN_SECTIONS], ['system', 'appearance', 'content', 'people', 'business', 'other']);
-});
-
-test('links are grouped by section, sections in the core order, links in insertion order', () => {
+test('the menu is a flat list: built-in links first, then the modules\' in insertion order, labels from the dictionary', () => {
   const { nav } = make();
-  nav.links.push(
-    { href: '/admin/fleet', key: 'fleet.nav', section: 'business' },
-    { href: '/admin/pages', key: 'pages.nav', section: 'content' },
-    { href: '/admin/employees', key: 'employees.nav', section: 'people' },
-    { href: '/admin/files', key: 'files.nav', section: 'content' },
-  );
-  const out = nav.build('en', '/admin/x', t);
-  assert.deepEqual(names(out), ['content', 'people', 'business']);
-  assert.deepEqual(out[0].links.map((l) => l.href), ['/admin/pages', '/admin/files']);
-  assert.equal(out[0].title, 'en:site.admin_section.content');
-  assert.equal(out[0].links[0].label, 'en:pages.nav');
+  nav.links.push({ href: '/admin/fleet', key: 'fleet.nav', section: 'business' }, { href: '/admin/pages', key: 'pages.nav', section: 'content' });
+  nav.addBuiltin([{ href: '/admin', key: 'admin.nav.users' }, { href: '/admin/log', key: 'admin.nav.log' }]);
+  nav.links.push({ href: '/admin/employees', key: 'employees.nav', section: 'people' });
+  const out = nav.build('en', '/x', t);
+  assert.deepEqual(hrefs(out), ['/admin', '/admin/log', '/admin/fleet', '/admin/pages', '/admin/employees']);
+  assert.deepEqual(out[2], { href: '/admin/fleet', label: 'en:fleet.nav', current: false });
+  assert.equal(out[0].section, undefined, 'the menu has no sections');
 });
 
-test('built-in links come first inside their section; the flat list has the modules\' links only', () => {
+test('the modules\' flat list for old themes (extraLinks) has no built-in links', () => {
   const { nav } = make();
   nav.links.push({ href: '/admin/audit', key: 'x.audit', section: 'system' });
-  nav.addBuiltin([{ href: '/admin/log', key: 'admin.nav.log', section: 'system' }]);
-  assert.deepEqual(nav.build('en', '/', t)[0].links.map((l) => l.href), ['/admin/log', '/admin/audit']);
+  nav.addBuiltin([{ href: '/admin/log', key: 'admin.nav.log' }]);
   assert.deepEqual(nav.flat('ru', t), [{ href: '/admin/audit', label: 'ru:x.audit' }]);
 });
 
-test('empty sections are not shown', () => {
+test('the menu is empty without links', () => {
   const { nav } = make();
   assert.deepEqual(nav.build('en', '/', t), []);
-  nav.links.push({ href: '/admin/a', key: 'a.nav', section: 'appearance' });
-  assert.deepEqual(names(nav.build('en', '/', t)), ['appearance']);
 });
 
-test('the old shape { href, key } and an unknown section fall into "other", an unknown name warns once', () => {
+test('section is accepted whatever its value (a string), never changes the order and never warns', () => {
   const { nav, warnings } = make();
   nav.links.push(
     { href: '/admin/old', key: 'old.nav' },
     { href: '/admin/typo', key: 'typo.nav', section: 'bussiness' },
-    { href: '/admin/typo2', key: 'typo2.nav', section: 'bussiness' },
     { href: '/admin/ok', key: 'ok.nav', section: 'people' },
+    { href: '/admin/empty', key: 'empty.nav', section: '' },
   );
-  for (let i = 0; i < 3; i++) {
-    const out = nav.build('en', '/', t);
-    assert.deepEqual(names(out), ['people', 'other']);
-    assert.deepEqual(out[1].links.map((l) => l.href), ['/admin/old', '/admin/typo', '/admin/typo2']);
-  }
-  assert.equal(warnings.length, 1);
-  assert.match(warnings[0], /unknown section "bussiness".*\/admin\/typo/);
+  for (let i = 0; i < 3; i++) assert.deepEqual(hrefs(nav.build('en', '/', t)), ['/admin/old', '/admin/typo', '/admin/ok', '/admin/empty']);
+  assert.deepEqual(warnings, []);
 });
 
 test('href and key are validated: a bad link is skipped with one warning, the rest stay', () => {
@@ -78,43 +62,38 @@ test('href and key are validated: a bad link is skipped with one warning, the re
   ];
   for (const link of bad) assert.notEqual(linkProblem(link), null, JSON.stringify(link));
   nav.links.push(...bad, { href: '/admin/fine', key: 'fine.nav', section: 'content' }, { href: '/admin/fine/sub-page_2', key: 'fine.sub', section: 'content' });
-  const first = nav.build('en', '/', t);
-  assert.deepEqual(first.map((s) => s.links.map((l) => l.href)), [['/admin/fine', '/admin/fine/sub-page_2']]);
+  assert.deepEqual(hrefs(nav.build('en', '/', t)), ['/admin/fine', '/admin/fine/sub-page_2']);
   const count = warnings.length;
   assert.ok(count > 0);
   nav.build('en', '/', t);
   assert.equal(warnings.length, count, 'the same problems are not logged again on the next request');
 });
 
-test('a link added twice is used once', () => {
+test('a link added twice is used once (the first), with one warning', () => {
   const { nav, warnings } = make();
   nav.links.push({ href: '/admin/a', key: 'a.one', section: 'content' }, { href: '/admin/a', key: 'a.two', section: 'people' });
-  const out = nav.build('en', '/', t);
-  assert.deepEqual(out.map((s) => [s.key, s.links.map((l) => l.label)]), [['content', ['en:a.one']]]);
+  assert.deepEqual(nav.build('en', '/', t).map((l) => l.label), ['en:a.one']);
+  nav.build('en', '/', t);
   assert.equal(warnings.length, 1);
 });
 
-test('the section of the current page is marked and open; the longest matching href wins', () => {
+test('the current link is the longest href that equals the path or is its parent', () => {
   const { nav } = make();
-  nav.addBuiltin([{ href: '/admin', key: 'u', section: 'people' }, { href: '/admin/themes', key: 'th', section: 'appearance' }]);
-  nav.links.push({ href: '/admin/themes/colors', key: 'c', section: 'content' }, { href: '/admin/log', key: 'l', section: 'system' });
-  const at = (path) => nav.build('en', path, t);
-  let out = at('/admin/themes/colors/edit');
-  assert.deepEqual(out.map((s) => [s.key, s.current, s.open]), [['system', false, false], ['appearance', false, false], ['content', true, true], ['people', false, false]]);
-  assert.deepEqual(out.flatMap((s) => s.links).filter((l) => l.current).map((l) => l.href), ['/admin/themes/colors']);
-  out = at('/admin');
-  assert.deepEqual(out.filter((s) => s.current).map((s) => s.key), ['people'], '/admin matches only itself, not its children');
-  out = at('/admin/themes');
-  assert.deepEqual(out.filter((s) => s.current).map((s) => s.key), ['appearance']);
-  out = at('/admin/themesx');
-  assert.deepEqual(out.filter((s) => s.current), [], 'a path that only starts with the same letters is not the page');
-  assert.ok(out.every((s) => s.open), 'when no link matches, every section is open');
+  nav.addBuiltin([{ href: '/admin', key: 'u' }, { href: '/admin/themes', key: 'th' }]);
+  nav.links.push({ href: '/admin/themes/colors', key: 'c' }, { href: '/admin/log', key: 'l' });
+  const current = (path) => nav.build('en', path, t).filter((l) => l.current).map((l) => l.href);
+  assert.deepEqual(current('/admin/themes/colors/edit'), ['/admin/themes/colors']);
+  assert.deepEqual(current('/admin'), ['/admin'], '/admin matches only itself, not its children');
+  assert.deepEqual(current('/admin/themes'), ['/admin/themes']);
+  assert.deepEqual(current('/admin/themes/other'), ['/admin/themes']);
+  assert.deepEqual(current('/admin/themesx'), [], 'a path that only starts with the same letters is not the page');
+  assert.deepEqual(current('/admin/unknown'), []);
 });
 
 test('a trailing slash in the path does not change the current link', () => {
   const { nav } = make();
-  nav.addBuiltin([{ href: '/admin', key: 'u', section: 'people' }, { href: '/admin/log', key: 'l', section: 'system' }]);
-  const current = (path) => nav.build('en', path, t).flatMap((s) => s.links).filter((l) => l.current).map((l) => l.href);
+  nav.addBuiltin([{ href: '/admin', key: 'u' }, { href: '/admin/log', key: 'l' }]);
+  const current = (path) => nav.build('en', path, t).filter((l) => l.current).map((l) => l.href);
   assert.deepEqual(current('/admin/log/'), ['/admin/log']);
   assert.deepEqual(current('/admin/log/more/'), ['/admin/log']);
   assert.deepEqual(current('/admin/'), ['/admin']);
@@ -123,24 +102,24 @@ test('a trailing slash in the path does not change the current link', () => {
 
 // --- the stock admin menu partial (modules/admin) rendered with the default theme ---
 
-test('the stock menu renders section headings and links, escapes them and marks the current page', async () => {
+test('the stock menu is a plain list: escaped labels, the current page marked, no sections', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'nbs-nav-'));
   try {
     writeFileSync(join(dir, 'index.html'), '{{> admin-menu}}');
     const views = createViews({ dirs: [dir, join(REPO, 'modules', 'admin', 'views'), join(REPO, 'themes', 'default', 'views')] });
-    const adminNav = [
-      { key: 'content', title: 'Con<tent> & "co"', current: true, open: true, links: [{ href: '/admin/p', label: '<script>alert(1)</script>', current: true }, { href: '/admin/q', label: "it's", current: false }] },
-      { key: 'people', title: 'People', current: false, open: false, links: [{ href: '/admin', label: 'Users', current: false }] },
+    const adminMenu = [
+      { href: '/admin', label: 'Users', current: false },
+      { href: '/admin/p', label: '<script>alert(1)</script>', current: true },
+      { href: '/admin/q', label: "it's", current: false },
     ];
-    const html = await views.render('index', { adminNav, hasUiLangs: false, extraLinks: [{ href: '/admin/legacy', label: 'Legacy' }] }, { t: (k) => k });
-    assert.match(html, /<details class="nav-section" open="open">\s*<summary>Con&lt;tent&gt; &amp; &quot;co&quot;<\/summary>/);
-    assert.match(html, /<details class="nav-section">\s*<summary>People<\/summary>/);
+    const html = await views.render('index', { adminMenu, hasUiLangs: false, extraLinks: [{ href: '/admin/legacy', label: 'Legacy' }] }, { t: (k) => k });
+    assert.match(html, /<ul class="menu">\s*<li><a href="\/admin">Users<\/a><\/li>/);
     assert.match(html, /<a href="\/admin\/p" aria-current="page">&lt;script&gt;alert\(1\)&lt;\/script&gt;<\/a>/);
     assert.match(html, /<a href="\/admin\/q">it&#39;s<\/a>/);
     assert.ok(!html.includes('<script>'));
     assert.equal((html.match(/aria-current/g) ?? []).length, 1);
-    assert.ok(!html.includes('/admin/legacy'), 'the stock menu uses the sections, not the deprecated flat list');
-    assert.ok(html.indexOf('Con&lt;tent') < html.indexOf('>People<'), 'sections keep the given order');
-    assert.ok(!(await views.render('index', { adminNav: [], hasUiLangs: false }, { t: (k) => k })).includes('<details'));
+    assert.ok(!html.includes('<details') && !html.includes('<summary'), 'no sections');
+    assert.ok(!html.includes('/admin/legacy'), 'the stock menu uses adminMenu, not the deprecated flat list');
+    assert.ok(html.indexOf('>Users<') < html.indexOf('&lt;script&gt;'), 'the given order is kept');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

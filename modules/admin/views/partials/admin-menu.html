@@ -1,15 +1,8 @@
-<div class="side-nav">
-{{#each adminNav}}
-<details class="nav-section"{{#if open}} open="open"{{/if}}>
-<summary>{{title}}</summary>
 <ul class="menu">
-{{#each links}}
+{{#each adminMenu}}
 <li><a href="{{href}}"{{#if current}} aria-current="page"{{/if}}>{{label}}</a></li>
 {{/each}}
 </ul>
-</details>
-{{/each}}
-</div>
 <div class="side-foot">
 {{#if hasUiLangs}}
 <form method="post" action="/admin/lang" class="side-langs"><input type="hidden" name="next" value="{{here}}">{{#each uiLangs}}<button type="submit" name="lang" value="{{code}}"{{#if current}} aria-current="true" disabled="disabled"{{/if}}>{{code}}</button> {{/each}}</form>

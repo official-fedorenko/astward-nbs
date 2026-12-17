@@ -98,11 +98,11 @@ export function createApp({ config, log, db, passwordOptions, loginLimitOptions 
      */
     addMenuProvider(fn) { if (typeof fn !== 'function') throw new TypeError('addMenuProvider: a function is required'); menuProviders.push(fn); },
     /**
-     * Links of the admin menu added by modules: items { href: '/admin/x', key: 'dictionary.key', section: 'content' }.
-     * `section` is one of ADMIN_SECTIONS (core/admin-nav.js); missing or unknown means "other". A section with no links is not shown.
+     * Links of the admin menu added by modules: items { href: '/admin/x', key: 'dictionary.key' }, listed after the admin's own pages.
+     * `section` (a string) is accepted for compatibility with core 0.5.0 and ignored: the menu is a flat list.
      */
     adminLinks: adminNav.links,
-    /** The admin module registers its own pages here (listed first in their sections); modules use adminLinks. */
+    /** The admin module registers its own pages here (listed first); modules use adminLinks. */
     addBuiltinAdminLinks: (items) => adminNav.addBuiltin(items),
     addSitemapProvider(fn) { if (typeof fn !== 'function') throw new TypeError('addSitemapProvider: a function is required'); sitemapProviders.push(fn); },
     t: (lang, key, params) => (i18n ? i18n.t(lang, key, params) : String(key)),
@@ -202,8 +202,8 @@ export function createApp({ config, log, db, passwordOptions, loginLimitOptions 
       siteName: config.siteName,
       viewer: await (async () => { const u = await app.getUser(req); return u ? { login: u.login, isAdmin: u.role === 'admin' } : null; })(),
       menu: (opts.area ?? 'site') === 'site' ? await collectMenu(req, path) : [],
-      // The admin menu: sections with links (adminNav) and the deprecated flat list of the modules' links for older themes (extraLinks).
-      adminNav: opts.area === 'admin' ? adminNav.build(req.lang, path, app.t) : [],
+      // The admin menu: a flat list [{ href, label, current }] (adminMenu) and the deprecated list of the modules' links only for older themes (extraLinks).
+      adminMenu: opts.area === 'admin' ? adminNav.build(req.lang, path, app.t) : [],
       extraLinks: opts.area === 'admin' ? adminNav.flat(req.lang, app.t) : [],
       langs: config.multiLang && localized ? langs.map((code) => ({ code, url: localizedPath(config, code, path), current: code === req.lang })) : [],
     };
